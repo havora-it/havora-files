@@ -172,17 +172,19 @@ def resolve_interface(conf, runner=run):
 
 
 def nm_connection(iface, runner=run):
-    """UUID des aktiven NetworkManager-Profils auf iface; None, wenn NM die
-    Schnittstelle nicht verwaltet (z. B. wg0 von wg-quick) oder fehlt."""
+    """UUID des aktiven, dauerhaft gespeicherten NetworkManager-Profils auf
+    iface; None, wenn NM die Schnittstelle nicht verwaltet oder nur ein
+    flüchtiges Profil hat (z. B. wg0 von wg-quick: von NM erzeugt, unter
+    /run, kein Reapply möglich) oder nmcli fehlt."""
     try:
-        result = runner(["nmcli", "-t", "-f", "UUID,DEVICE", "connection", "show", "--active"])
+        result = runner(["nmcli", "-t", "-f", "UUID,DEVICE,FILENAME", "connection", "show", "--active"])
     except FileNotFoundError:
         return None
     if result.returncode != 0:
         return None
     for row in result.stdout.splitlines():
-        uuid, _, device = row.partition(":")
-        if device == iface:
+        uuid, device, filename = (row.split(":", 2) + ["", ""])[:3]
+        if device == iface and filename.startswith(("/etc/", "/usr/lib/")):
             return uuid
     return None
 

@@ -307,6 +307,8 @@ def test_resolve_interface_and_address(tmp_path, monkeypatch):
     fake = Fake([(["ip", "-j", "-4", "addr"], 0, addr)])
     conf = conf_json()
     assert hf.resolve_interface(conf, fake) == "wg0"
+    assert hf.nm_connection("wg0", Fake([(["nmcli", "-t"], 0, ACTIVE)])) is None
+    assert hf.nm_connection("eth1", Fake([(["nmcli", "-t"], 0, ACTIVE)])) == "1111-aaaa"
     # wg0 (wg-quick, nicht von NM verwaltet): per ip, ohne ARP
     assert hf.address_up(conf, fake) == "10.77.0.2/32 auf wg0 gesetzt"
     assert fake.has("add", "10.77.0.2/32", "wg0") and not fake.has("arping")
@@ -328,7 +330,10 @@ def test_resolve_interface_and_address(tmp_path, monkeypatch):
 
 LAN_ADDR = json.dumps([{"ifname": "eth1", "addr_info": [{"local": "192.168.10.5"}]}])
 ROUTE = json.dumps([{"dev": "eth1", "prefsrc": "192.168.10.5"}])
-ACTIVE = "1111-aaaa:eth1\n2222-bbbb:lo\n"
+ACTIVE = ("1111-aaaa:eth1:/etc/NetworkManager/system-connections/lan.nmconnection\n"
+          "2222-bbbb:lo:/run/NetworkManager/system-connections/lo.nmconnection\n"
+          # wg0 von wg-quick: flüchtiges Profil, nicht anfassen
+          "3333-cccc:wg0:\n")
 
 
 def test_tunnel_by_flags(tmp_path, monkeypatch):

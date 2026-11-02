@@ -12,6 +12,8 @@
 #   REF (Standard origin/main): Stand der Testdateien
 #   BUILD="dms" (Standard): welche Pakete außer havora-files gebaut werden,
 #     REF_<NAME> deren Stand (Standard origin/main, für dms origin/dms)
+#     Bis havora-core 0.32.0 in havora-testing ist: BUILD="core dms"
+#     REF_CORE=origin/snapshot-plan (havora-core und havora-host)
 set -eu
 ws=$(cd "$1" && pwd)
 mkdir -p "$2"

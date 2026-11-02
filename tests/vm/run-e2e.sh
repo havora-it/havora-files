@@ -6,9 +6,9 @@
 # firewall, crowdsec, vault, antivirus) plus db, mail, dms und files. Pakete
 # aus havora-testing (apt über den apt-Cache), dazu die gebauten aus
 # <eingabe> (havora-files, havora-dms). Geprüft: Einrichtung in einem apply,
-# Beitritt zur Domäne, Freigabe mit Gruppenrechten, Vorgängerversionen
-# (@GMT-Pfad), Scan-Freigabe → Paperless, nur intern erreichbar, Status,
-# Neustart mit Tang, Speicher.
+# Beitritt mit Join-Konto, Freigabe mit Gruppenrechten, ACL-Abgleich,
+# Adresse im NM-Profil mit ARP-Prüfung, Vorgängerversionen (@GMT-Pfad), Scan-Freigabe → Paperless, nur intern erreichbar, Status,
+# Neustart mit Tang, Speicher, Austritt bei module disable und Wiedereintritt.
 # Danach VM löschen (--keep: behalten).
 #
 # Aufruf: run-e2e.sh <eingabe> [--keep]
@@ -121,7 +121,9 @@ check "Vorbereitung: smbclient, AD-Nutzer" fe prepare
 check "Beitritt zur Domäne (Abgleich), DNS, winbind" fe join
 check "Dataset je Freigabe, Quota, ACL" fe datasets
 check "Freigabe Projekte: Gruppe schreibt, andere abgewiesen, nur SMB3" fe rights
-check "Vorgängerversionen (Snapshot, @GMT-Pfad)" fe snapshots
+check "Vorgängerversionen (Snapshot zentral, @GMT-Pfad)" fe snapshots
+check "ACL-Abgleich: Gruppenwechsel entfernt eigene Einträge, Hand-ACL bleibt" fe acl
+check "Adresse ins NetworkManager-Profil, ARP-Prüfung" fe nm
 check "Scan-Freigabe (SMB2, FILES\\scan) → Paperless" fe scan Scanprobe
 check "Nur intern erreichbar, DC unverändert" fe network
 check "Status: Havora Dateiserver* OK" fe status
@@ -142,6 +144,10 @@ check "Scan nach Neustart" fe scan Scanneustart
 check "Nur intern nach Neustart" fe network
 check "Status nach Neustart" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status' >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status'"
 check "Speicher nach Neustart" memory "nach Neustart"
+echo "== Abschalten und wieder einschalten"
+check "module disable files: Austritt" fe disable
+check "module enable files: Beitritt" fe enable
+check "Idempotenz nach Wiedereinschalten" idempotent
 
 if [ "$keep" != --keep ]; then
 	qm stop "$vmid" >/dev/null 2>&1

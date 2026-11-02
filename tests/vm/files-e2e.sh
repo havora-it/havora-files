@@ -36,8 +36,22 @@ join)
 	# Beitritt durch den Abgleich, Computerkonto, DNS-Eintrag, winbind
 	systemctl start havora-files-sync.service
 	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
-	samba-tool computer show FILES >/dev/null
-	echo "OK Computerkonto FILES\$ im AD"
+	samba-tool computer show FILES | grep -q '^dn: CN=FILES,OU=Server,OU=Havora-System,'
+	echo "OK Computerkonto FILES\$ in OU=Server,OU=Havora-System"
+	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
+	echo "OK Computerkonto aktiv"
+	samba-tool user show havora-files-join | grep -q '^dn: CN=havora-files-join,OU=Havora-System,'
+	samba-tool group listmembers havora-service-accounts | grep -qx havora-files-join
+	echo "OK Join-Konto havora-files-join in OU=Havora-System, Dienstkonto"
+	grep -qx 'HAVORA_JOIN_USER=havora-files-join' /srv/hv/files/join.env && ! grep -q Administrator /srv/hv/files/join.env
+	echo "OK join.env ohne Domänen-Administrator"
+	sid=$(samba-tool user show havora-files-join --attributes=objectSid | sed -n 's/^objectSid: //p')
+	dn=$(samba-tool ou list --full-dn 2>/dev/null | grep -m1 '^OU=Server,OU=Havora-System,' ||
+		echo "OU=Server,OU=Havora-System,$(samba-tool user show havora-files-join | sed -n 's/^dn: CN=havora-files-join,OU=Havora-System,//p')")
+	samba-tool dsacl get --objectdn="$dn" | grep -o "[^(]*;$sid)" | sort -u | while read -r ace; do echo "OK   ACE ($ace"; done
+	samba-tool dsacl get --objectdn="$dn" | grep -q "OA;;CC;bf967a86-0de6-11d0-a285-00aa003049e2;;$sid"
+	! samba-tool group listmembers "Domain Admins" | grep -qx havora-files-join
+	echo "OK Join-Konto darf Computer in $dn anlegen, ist kein Domänen-Admin"
 	$as_files podman exec havora-files-samba net ads testjoin
 	$as_files podman exec havora-files-samba wbinfo -u | grep -q e2e-fritz
 	echo "OK winbind kennt die AD-Nutzer"
@@ -76,7 +90,13 @@ rights)
 	;;
 snapshots)
 	# Vorgängerversion: Snapshot, Datei ändern, alte Fassung über @GMT-Pfad
-	systemctl start havora-files-snapshot.service
+	# Zentral von havora-host (havora-core >= 0.32.0)
+	systemctl is-enabled havora-snapshot.timer | grep -qx enabled
+	zfs get -H -o value com.sun:auto-snapshot rpool/hv/files/shares/Projekte | grep -qx true
+	systemctl start havora-snapshot.service
+	echo "OK havora-snapshot.timer aktiv, files/shares vorgesehen"
+	! zfs list -H -t snapshot -o name -d 1 rpool/hv/dms 2>/dev/null | grep -q zfs-auto-snap_
+	echo "OK andere Datasets ohne regelmäßige Snapshots"
 	snap=$(zfs list -H -t snapshot -o name -s creation -d 1 rpool/hv/files/shares | grep '@zfs-auto-snap_hourly-' | tail -1)
 	test -n "$snap"
 	echo "OK Snapshot ${snap#*@}"
@@ -158,6 +178,96 @@ network)
 	# DC weiter auf der Dienst-Adresse
 	ip netns exec lan timeout 3 bash -c "</dev/tcp/172.31.99.1/445"
 	echo "OK DC weiter auf 172.31.99.1:445"
+	;;
+acl)
+	# Gruppenwechsel: alte Gruppe (von havora gesetzt) weg, Hand-ACL bleibt
+	gid() { $as_files podman exec havora-files-samba wbinfo --group-info="$1" | cut -d: -f3; }
+	old=$(gid Projekte)
+	hand=$(gid "Domain Users")
+	$as_files podman exec havora-files-samba setfacl -m "g:$hand:rx" /srv/shares/Projekte
+	sed -i 's/{name: Projekte, group: Projekte,/{name: Projekte, group: ProjekteNeu,/' /var/lib/havora/havora.yaml
+	havora apply >/tmp/files-acl-apply.txt 2>&1 || { tail -5 /tmp/files-acl-apply.txt; exit 1; }
+	systemctl start havora-files-sync.service
+	new=$(gid ProjekteNeu)
+	acl=$($as_files podman exec havora-files-samba getfacl -cn /srv/shares/Projekte)
+	echo "$acl" | grep -qx "group:$new:rwx" && echo "$acl" | grep -qx "default:group:$new:rwx"
+	! echo "$acl" | grep -q ":$old:"
+	echo "OK Gruppenwechsel: $old (Projekte) entfernt, $new (ProjekteNeu) gesetzt"
+	echo "$acl" | grep -qx "group:$hand:r-x"
+	echo "OK von Hand gesetzter Eintrag ($hand) bleibt"
+	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["acl_removed"] == {"Projekte": ['"$old"']}, s'
+	# zurück
+	sed -i 's/{name: Projekte, group: ProjekteNeu,/{name: Projekte, group: Projekte,/' /var/lib/havora/havora.yaml
+	havora apply >/tmp/files-acl-apply.txt 2>&1 || { tail -5 /tmp/files-acl-apply.txt; exit 1; }
+	systemctl start havora-files-sync.service
+	acl=$($as_files podman exec havora-files-samba getfacl -cn /srv/shares/Projekte)
+	echo "$acl" | grep -qx "group:$old:rwx" && ! echo "$acl" | grep -q ":$new:"
+	$as_files podman exec havora-files-samba setfacl -x "g:$hand" /srv/shares/Projekte
+	echo "OK zurück auf Projekte"
+	;;
+nm)
+	# Adresse ins NetworkManager-Profil (Dummy-Karte mit eigenem Profil,
+	# eigene Zustandsdatei), ARP-Prüfung gegen den Client in lan
+	nmcli -t -f NAME connection show | grep -qx havora-e2e-dummy ||
+		nmcli connection add type dummy ifname hvdummy0 con-name havora-e2e-dummy \
+			ipv4.method manual ipv4.addresses 172.31.98.1/24 ipv6.method disabled >/dev/null
+	nmcli connection up havora-e2e-dummy >/dev/null
+	export HAVORA_FILES_ADDRESS_STATE=/tmp/files-e2e-address.json
+	rm -f "$HAVORA_FILES_ADDRESS_STATE"
+	run() { python3 -I -c "import sys; sys.path.insert(0, '/usr/share/havora/modules/files/lib'); import havora_files as hf; $1"; }
+	conf='{"address": "172.31.98.2", "interface": "hvdummy0", "wireguard": "10.77.0.1/24"}'
+	run "import json; print('OK', hf.address_up(json.loads('$conf')))"
+	nmcli -g ipv4.addresses connection show havora-e2e-dummy | grep -q '172.31.98.2/32'
+	ip -4 -o addr show dev hvdummy0 | grep -q 'inet 172.31.98.2/32'
+	echo "OK 172.31.98.2/32 im Profil havora-e2e-dummy und auf hvdummy0"
+	run "import json; print('OK', hf.address_up(json.loads('$conf')))" | grep -q 'im NetworkManager-Profil von hvdummy0$'
+	echo "OK zweiter Lauf ändert nichts"
+	run "print('OK', hf.address_down())"
+	ip -4 -o addr show dev hvdummy0 | grep -q 'inet 172.31.98.2/32'
+	nmcli connection down havora-e2e-dummy >/dev/null && nmcli connection up havora-e2e-dummy >/dev/null
+	ip -4 -o addr show dev hvdummy0 | grep -q 'inet 172.31.98.2/32'
+	echo "OK Stoppen der Unit lässt sie stehen, NM setzt sie beim Verbinden wieder"
+	run "import json; hf.address_remove(json.load(open('$HAVORA_FILES_ADDRESS_STATE')))"
+	! nmcli -g ipv4.addresses connection show havora-e2e-dummy | grep -q '172.31.98.2'
+	echo "OK Entfernen nimmt sie aus dem Profil"
+	nmcli connection delete havora-e2e-dummy >/dev/null
+	run "assert hf.address_free('172.31.99.7', 'hv-lan') is False; assert hf.address_free('172.31.99.8', 'hv-lan') is True"
+	echo "OK ARP: 172.31.99.7 (Client in lan) vergeben, 172.31.99.8 frei"
+	if run "import json; hf.address_up(json.loads('{\"address\": \"172.31.99.7\", \"interface\": \"hv-lan\", \"wireguard\": \"10.77.0.1/24\"}'))" 2>/tmp/files-e2e-dad.txt; then
+		echo "vergebene Adresse gesetzt"
+		exit 1
+	fi
+	grep -q 'schon vergeben' /tmp/files-e2e-dad.txt
+	echo "OK Abbruch: $(tail -1 /tmp/files-e2e-dad.txt)"
+	;;
+disable)
+	# module disable files: Austritt beim nächsten Abgleich
+	havora module disable files >/tmp/files-disable.txt 2>&1 || { tail -5 /tmp/files-disable.txt; exit 1; }
+	systemctl start havora-files-sync.service
+	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s.get("left"), s; print("OK", "; ".join(s["steps"]))'
+	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit !($2 % 4 >= 2) }'
+	echo "OK Computerkonto FILES\$ deaktiviert, nicht gelöscht"
+	! ip -4 -o addr | grep -q "inet $addr/"
+	echo "OK $addr entfernt"
+	for u in havora-files-sync.timer havora-files-scan.timer havora-files-address.service; do
+		[ "$(systemctl is-enabled "$u")" = disabled ]
+	done
+	echo "OK Timer und Adress-Unit abgeschaltet"
+	zfs list rpool/hv/files/shares/Projekte >/dev/null
+	echo "OK Daten bleiben"
+	;;
+enable)
+	havora module enable files >/tmp/files-enable.txt 2>&1 || { tail -5 /tmp/files-enable.txt; exit 1; }
+	for _ in $(seq 60); do
+		systemctl start havora-files-sync.service 2>/dev/null &&
+			python3 -c 'import json, sys; s=json.load(open("/srv/hv/files/.sync/state.json")); sys.exit(0 if s.get("ok") and s.get("joined") and not s.get("left") else 1)' && break
+		sleep 10
+	done
+	$as_files podman exec havora-files-samba net ads testjoin
+	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
+	echo "OK wieder in der Domäne, Computerkonto aktiv"
+	ip -4 -o addr show dev wg0 | grep -q "inet $addr/32"
+	echo "OK Adresse wieder gesetzt"
 	;;
 status)
 	out=$(/usr/lib/check_mk_agent/local/havora | grep '"Havora Dateiserver')

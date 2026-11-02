@@ -56,9 +56,9 @@ JOIN_ACES = [
 RESERVED_SHARES = {"scan", "homes", "global", "printers", "ipc$", "print$"}
 # Snapshot-Namen wie zfs-auto-snapshot (shadow:snapprefix/format in smb.conf);
 # anlegen und aufräumen: havora-core (havora snapshot auto, storage.snapshots)
-SNAP_NAME = re.compile(r"^zfs-auto-snap_(?P<label>hourly|daily|weekly|monthly)-"
+SNAP_NAME = re.compile(r"^zfs-auto-snap_(?P<label>frequent|hourly|daily|weekly|monthly)-"
                        r"(?P<stamp>\d{4}-\d{2}-\d{2}-\d{4})$")
-INTERVALS = {"hourly": 3600, "daily": 86400, "weekly": 7 * 86400, "monthly": 30 * 86400}
+INTERVALS = {"frequent": 300, "hourly": 3600, "daily": 86400, "weekly": 7 * 86400, "monthly": 30 * 86400}
 # Toleranz für Timer-Verzögerung: fällig, wenn fast ein Intervall vergangen ist
 SLACK = 300
 # Scan: Datei gilt als fertig, wenn sie so lange nicht mehr geändert wurde

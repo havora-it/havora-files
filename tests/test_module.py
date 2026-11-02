@@ -53,7 +53,8 @@ def config(files=None, dms=True, interfaces=None):
     c = {
         "customer": {"id": "muster"},
         "domain": {"primary": "muster.de", "hostnames": {}},
-        "storage": {"pool": "rpool", "snapshots": {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}},
+        "storage": {"pool": "rpool", "snapshots": {"frequent": 48, "hourly": 96, "daily": 14, "weekly": 8, "monthly": 12,
+                                                   "datasets": {}}},
         "access": {"wireguard": {"address": "10.77.0.1/24", "peers": [
             {"name": "laptop", "allowed_ips": ["10.77.0.10/32"]}]},
             "internal_networks": ["192.168.10.0/24"]},
@@ -211,7 +212,7 @@ def test_files_json():
     assert data["interface"] is None and data["realm"] == "ad.muster.de"
     assert data["scan"] == {"enabled": True, "target": "/srv/hv/dms/consume"}
     assert data["shares"][0]["quota"] == "200G"
-    assert data["snapshots"] == {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}
+    assert data["snapshots"]["frequent"] == 48 and data["snapshots"]["hourly"] == 96
     assert "geheim" not in json.dumps(data)
     data = json.loads(render("files.json.j2", config(SHARES, dms=False)))
     assert data["scan"]["target"] is None
@@ -580,10 +581,11 @@ def stamp(t):
 def test_status_ok():
     state = {"time": stamp(T0 - 600), "ok": True, "joined": True, "dns": True, "orphans": [],
              "snapshots_visible": True}
-    snaps = ["zfs-auto-snap_hourly-2026-11-05-0900", "zfs-auto-snap_daily-2026-11-05-0000"]
+    snaps = ["zfs-auto-snap_hourly-2026-11-05-0900", "zfs-auto-snap_daily-2026-11-05-0000",
+             "zfs-auto-snap_frequent-2026-11-05-0915"]
     out = hf.status_lines(conf_json(), state, "active", {"10.77.0.2": "wg0"}, snaps, (1, 20, None), T0)
     assert out[0].startswith('0 "Dateiserver" - in der Domäne, \\\\FILES (10.77.0.2)')
-    assert out[1] == '0 "Dateiserver Vorgängerversionen" snapshots=2 2 Snapshots, neuester vor 20 min'
+    assert out[1] == '0 "Dateiserver Vorgängerversionen" snapshots=3 3 Snapshots, neuester vor 5 min'
     assert out[2].startswith('0 "Dateiserver Scan-Eingang" waiting=1 1 in Arbeit')
 
 

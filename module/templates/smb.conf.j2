@@ -87,6 +87,10 @@
 	# Nur das lokale Scan-Konto (nicht im AD); kein AD-Konto sieht die
 	# Freigabe
 	valid users = {{ files.netbios_name }}\scan
+	# Schreibt als root des Containers (= hv-files auf dem Host): Der
+	# Mountpunkt bleibt so, wie havora apply ihn anlegt (0750 hv-files)
+	force user = root
+	force group = root
 	browseable = no
 	create mask = 0640
 	directory mask = 0750

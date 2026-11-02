@@ -34,7 +34,12 @@ prepare)
 	;;
 join)
 	# Beitritt durch den Abgleich, Computerkonto, DNS-Eintrag, winbind
-	systemctl start havora-files-sync.service
+	systemctl start havora-files-sync.service || {
+		journalctl -u havora-files-sync.service -n 15 --no-pager -o cat
+		systemctl --user -M hv-files@ status havora-files-samba.service --no-pager -n 0 | head -5
+		journalctl _UID="$(id -u hv-files)" -n 25 --no-pager -o cat | grep -v '^$'
+		exit 1
+	}
 	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
 	samba-tool computer show FILES | grep -q '^dn: CN=FILES,OU=Server,OU=Havora-System,'
 	echo "OK Computerkonto FILES\$ in OU=Server,OU=Havora-System"
@@ -63,7 +68,7 @@ datasets)
 	zfs get -H -o value quota rpool/hv/files/shares/Projekte | grep -qx 1G
 	zfs get -H -o value acltype rpool/hv/files/shares/Projekte | grep -qx posix
 	zfs get -H -o value xattr rpool/hv/files/shares/Projekte | grep -qx sa
-	echo "OK Dataset je Freigabe (Quota 1G, posixacl, xattr=sa)"
+	echo "OK Dataset je Freigabe (Quota 1G, acltype=posix, xattr=sa)"
 	$as_files podman exec havora-files-samba getfacl -cn /srv/shares/Projekte | grep -q '^default:group:'
 	echo "OK ACL mit Vorgaben auf der Freigabe"
 	;;

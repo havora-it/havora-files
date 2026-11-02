@@ -91,7 +91,7 @@ def test_module_contract():
     names = [d["name"] for d in META["datasets"]]
     assert names == ["files", "files/lib", "files/shares", "files/scan"]
     shares = META["datasets"][2]["properties"]
-    assert shares["acltype"] == "posixacl" and shares["xattr"] == "sa"
+    assert shares["acltype"] == "posix" and shares["xattr"] == "sa"
     # Vorgängerversionen: Snapshots zentral von havora-host (storage.snapshots)
     assert shares["com.sun:auto-snapshot"] == "true"
     assert META["ad_accounts"] == [hf.JOIN_ACCOUNT]

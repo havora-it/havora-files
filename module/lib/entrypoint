@@ -21,9 +21,8 @@ elif pdbedit -u scan >/dev/null 2>&1; then
 	pdbedit -x -u scan >/dev/null
 fi
 unset HAVORA_SCAN_PASSWORD
-# Freigabe scan: das Scan-Konto schreibt, root (bin/scan auf dem Host) holt ab
-chown "$scan_uid:$scan_uid" /srv/scan
-chmod 0770 /srv/scan
+# Freigabe scan: smbd schreibt als root des Containers (force user), der
+# Mountpunkt bleibt unverändert (havora apply: 0750 hv-files)
 if [ ! -e /var/lib/samba/havora-joined ]; then
 	echo "havora-files: noch nicht in der Domäne, warte auf den Beitritt (havora-files-sync)"
 	exec sleep infinity

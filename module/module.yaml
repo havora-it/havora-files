@@ -28,11 +28,11 @@ datasets:
   # (havora-snapshot.timer, storage.snapshots; Entscheidung Thorsten
   # 2026-11-02), Kinder erben die Eigenschaft
   - name: files/shares
-    properties: {acltype: posixacl, xattr: sa, dnodesize: auto, "com.sun:auto-snapshot": "true"}
+    properties: {acltype: posix, xattr: sa, dnodesize: auto, "com.sun:auto-snapshot": "true"}
   # Scan-Eingang: Dateien wandern in den Eingangsordner von havora-dms;
   # Durchgangsordner ohne Snapshots
   - name: files/scan
-    properties: {acltype: posixacl, xattr: sa, "com.sun:auto-snapshot": "false"}
+    properties: {acltype: posix, xattr: sa, "com.sun:auto-snapshot": "false"}
 # identity: AD (Beitritt, Gruppen, DNS), host: Firewall und WireGuard
 requires: [host, identity]
 # Join-Konto (legt bin/sync über havora-samba-exec in OU=Havora-System an,

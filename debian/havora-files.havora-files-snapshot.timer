@@ -1,0 +1,11 @@
+[Unit]
+Description=Havora Workspace: Snapshots der Freigaben stündlich
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+Unit=havora-files-snapshot.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,25 @@
+Source: havora-files
+Section: admin
+Priority: optional
+Maintainer: Thorsten Spille <thorsten.spille@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Homepage: https://code.bashclub.org/freehold-office/freehold-files
+Vcs-Git: https://code.bashclub.org/freehold-office/freehold-files.git
+Vcs-Browser: https://code.bashclub.org/freehold-office/freehold-files
+Rules-Requires-Root: no
+
+Package: havora-files
+Architecture: all
+Depends: havora-core (>= 0.21.0), havora-host (>= 0.5.0), havora-identity (>= 0.22.0), podman, python3, iproute2, ${misc:Depends}
+Description: Havora Workspace – Dateiserver (Samba-Mitgliedsserver)
+ Netzlaufwerke für das Büro: Samba als Mitgliedsserver im Verzeichnisdienst
+ von havora-identity, rootless im Container des Dienstnutzers hv-files, mit
+ eigener interner Adresse, nur über WireGuard bzw. das interne Netz
+ erreichbar.
+ .
+ Modul files für havora: Freigaben als eigene Datasets mit Quota und
+ Rechten aus AD-Gruppen, Vorgängerversionen im Explorer aus ZFS-Snapshots
+ (vfs_shadow_copy2), Scan-Freigabe mit lokalem Konto für Scanner und
+ Multifunktionsgeräte, deren Dateien in den Eingangsordner von havora-dms
+ wandern.

@@ -1,0 +1,15 @@
+[Unit]
+Description=Havora Workspace: eigene Adresse des Dateiservers (files.address)
+# WireGuard bzw. die Netzwerkkarte muss stehen
+Wants=network-online.target
+After=network-online.target wg-quick@wg0.service
+ConditionPathExists=/etc/havora/files.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/share/havora/modules/files/bin/address up
+ExecStop=/usr/share/havora/modules/files/bin/address down
+
+[Install]
+WantedBy=multi-user.target

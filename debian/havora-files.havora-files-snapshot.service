@@ -1,0 +1,8 @@
+[Unit]
+Description=Havora Workspace: Snapshots der Freigaben (Vorgängerversionen)
+ConditionPathIsMountPoint=/srv/hv/files/shares
+ConditionPathExists=/etc/havora/files.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/files/bin/snapshot

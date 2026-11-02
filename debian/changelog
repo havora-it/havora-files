@@ -1,0 +1,12 @@
+havora-files (0.1.0) unstable; urgency=medium
+
+  * Erste Fassung: Dateiserver als Samba-Mitgliedsserver (rootless,
+    Image havora-identity/samba:4.24) mit eigener interner Adresse
+    files.address (pasta, nftables 445 → 20445, nur intern), Beitritt
+    zur Domäne durch den Abgleich, idmap rid, Freigaben als Datasets unter
+    files/shares mit Quota und ACLs aus AD-Gruppen, Vorgängerversionen aus
+    eigenen Snapshots (zfs-auto-snap_<art>-…, UTC) über vfs_shadow_copy2,
+    Scan-Freigabe mit lokalem Konto für havora-dms, Dienste in havora
+    status.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 02 Nov 2026 12:00:00 +0100

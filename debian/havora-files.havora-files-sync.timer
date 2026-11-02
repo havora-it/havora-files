@@ -1,0 +1,11 @@
+[Unit]
+Description=Havora Workspace: Dateiserver regelmäßig abgleichen
+
+[Timer]
+OnActiveSec=1min
+OnBootSec=3min
+OnUnitActiveSec=15min
+Unit=havora-files-sync.service
+
+[Install]
+WantedBy=timers.target

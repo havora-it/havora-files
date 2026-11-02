@@ -1,0 +1,8 @@
+[Unit]
+Description=Havora Workspace: Scan-Eingang an das Dokumentenarchiv übergeben
+ConditionPathIsMountPoint=/srv/hv/files/scan
+ConditionPathExists=/etc/havora/files.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/files/bin/scan

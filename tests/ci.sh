@@ -17,24 +17,24 @@ lintian --fail-on error,warning ../havora-files_*.deb
 # Platzhalter für havora-core, havora-host, havora-identity (eigene Repos)
 # und podman (der Installationstest startet keinen Container). Version ist
 # die Mindestversion aus debian/control
-for p in havora-core havora-host havora-identity podman; do
+for p in havora-core havora-host havora-identity podman iputils-arping; do
 	v=$(sed -n "s/.*$p (>= \([^)]*\)).*/\1/p" debian/control | head -n1)
 	mkdir -p /tmp/$p/DEBIAN
 	printf "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p "${v:-0.0.0}" > /tmp/$p/DEBIAN/control
 	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
 done
-DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-identity.deb /tmp/podman.deb >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-identity.deb /tmp/podman.deb /tmp/iputils-arping.deb >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-files_*.deb >/dev/null
 for f in module.yaml schema.json quadlet/havora-files-samba.container lib/havora_files.py \
 	templates/smb.conf.j2 templates/krb5.conf.j2 templates/scan.env.j2 templates/join.env.j2 \
 	templates/files.json.j2 templates/files.nft.j2; do
 	test -f "/usr/share/havora/modules/files/$f"
 done
-for f in bin/address bin/check bin/scan bin/snapshot bin/status bin/sync lib/entrypoint; do
+for f in bin/address bin/check bin/scan bin/status bin/sync lib/entrypoint; do
 	test -x "/usr/share/havora/modules/files/$f"
 done
 for u in havora-files-address.service havora-files-sync.service havora-files-sync.timer \
-	havora-files-snapshot.service havora-files-snapshot.timer havora-files-scan.service havora-files-scan.timer; do
+	havora-files-scan.service havora-files-scan.timer; do
 	test -f "/usr/lib/systemd/system/$u"
 done
 # bin/check läuft mit dem installierten Python (ohne Testumgebung)

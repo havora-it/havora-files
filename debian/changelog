@@ -2,11 +2,18 @@ havora-files (0.1.0) unstable; urgency=medium
 
   * Erste Fassung: Dateiserver als Samba-Mitgliedsserver (rootless,
     Image havora-identity/samba:4.24) mit eigener interner Adresse
-    files.address (pasta, nftables 445 → 20445, nur intern), Beitritt
-    zur Domäne durch den Abgleich, idmap rid, Freigaben als Datasets unter
-    files/shares mit Quota und ACLs aus AD-Gruppen, Vorgängerversionen aus
-    eigenen Snapshots (zfs-auto-snap_<art>-…, UTC) über vfs_shadow_copy2,
-    Scan-Freigabe mit lokalem Konto für havora-dms, Dienste in havora
-    status.
+    files.address (pasta, nftables 445 → 20445, nur intern), idmap rid,
+    Freigaben als Datasets unter files/shares mit Quota und ACLs aus
+    AD-Gruppen, Vorgängerversionen über vfs_shadow_copy2, Scan-Freigabe
+    mit lokalem Konto für havora-dms, Dienste in havora status.
+  * Entscheidungen Thorsten 2026-11-02: Beitritt mit eigenem Join-Konto
+    havora-files-join (OU Havora-System, ad_accounts) nur mit dem Recht,
+    Computer in OU=Server,OU=Havora-System anzulegen und zurückzusetzen,
+    statt Domänen-Administrator; Snapshots zentral von havora-host
+    (havora-core 0.32.0, com.sun:auto-snapshot=true auf files/shares)
+    statt eigenem Timer; files.address dauerhaft im NetworkManager-Profil
+    (nmcli) mit ARP-Prüfung vorher, auf wg0 per ip; ACL-Abgleich entfernt
+    selbst gesetzte, nicht mehr geltende Einträge (acl.json); Austritt
+    aus der Domäne nach module disable files.
 
  -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 02 Nov 2026 12:00:00 +0100

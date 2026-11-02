@@ -68,8 +68,8 @@
 	read list = "@{{ share.read_group }}"
 {%- endif %}
 	server smb encrypt = required
-	# Vorgängerversionen: Snapshots des Datasets (bin/snapshot), Namen wie
-	# zfs-auto-snapshot, UTC
+	# Vorgängerversionen: Snapshots von havora-host (havora snapshot auto,
+	# storage.snapshots), Namen wie zfs-auto-snapshot, UTC
 	vfs objects = acl_xattr shadow_copy2
 	shadow:snapdir = .zfs/snapshot
 	shadow:sort = desc

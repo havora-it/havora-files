@@ -1,12 +1,15 @@
 #!/usr/bin/python3 -I
 """Abgleich des Dateiservers (havora-files-sync.service, root):
-1. files.address auf die Schnittstelle legen,
-2. fehlende AD-Gruppen der Freigaben anlegen (havora-samba-exec),
+1. files.address auf die Schnittstelle legen (NM-Profil bzw. ip, vorher
+   ARP-Prüfung),
+2. Join-Konto havora-files-join, OU OU=Server,OU=Havora-System und dessen
+   Rechte daran, fehlende AD-Gruppen der Freigaben (havora-samba-exec),
 3. Dataset je Freigabe mit Quota (Eigentümer hv-files),
-4. Beitritt zur Domäne, falls nötig (Administrator aus join.env, Passwort
+4. Beitritt zur Domäne, falls nötig (Join-Konto aus join.env, Passwort
    nur per Umgebung), danach Neustart des Containers,
-5. DNS-Eintrag <netbios_name>.<realm>, ACLs der Freigaben, Sichtbarkeit
-   der Snapshots.
+5. DNS-Eintrag <netbios_name>.<realm>, ACLs der Freigaben (nicht mehr
+   geltende eigene Einträge entfernen), Sichtbarkeit der Snapshots.
+Nach havora module disable files stattdessen Austritt (hf.leave).
 Ergebnis in /srv/hv/files/.sync/state.json (für bin/status)."""
 import sys
 from pathlib import Path
@@ -18,6 +21,16 @@ import subprocess  # noqa: E402
 
 conf = hf.read_config()
 stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+if hf.module_disabled():
+    try:
+        steps = hf.leave(conf)
+    except (hf.FilesError, OSError, subprocess.SubprocessError) as e:
+        print(f"havora-files sync: Austritt gescheitert: {e}", file=sys.stderr)
+        sys.exit(1)
+    hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": True, "joined": False, "left": True,
+                                                "steps": steps})
+    print(f"Modul files abgeschaltet, Austritt: {'; '.join(steps) or 'nichts zu tun'}")
+    sys.exit(0)
 try:
     report = hf.sync(conf)
 except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError) as e:

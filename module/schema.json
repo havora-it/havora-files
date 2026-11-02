@@ -20,7 +20,7 @@
           "type": "string",
           "format": "ipv4",
           "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$",
-          "description": "Zweite interne IPv4-Adresse nur für den Dateiserver (Port 445 gehört auf der Dienst-Adresse dem DC). Muss im WireGuard-Netz (access.wireguard.address) oder in access.internal_networks liegen und sonst unbenutzt sein. havora legt sie zusätzlich auf die Schnittstelle (files.interface) und trägt sie im AD-DNS als <netbios_name>.<realm> ein"
+          "description": "Zweite interne IPv4-Adresse nur für den Dateiserver (Port 445 gehört auf der Dienst-Adresse dem DC). Muss im WireGuard-Netz (access.wireguard.address) oder in access.internal_networks liegen und sonst unbenutzt sein (auf Netzwerkkarten prüft havora das per ARP und bricht sonst ab). havora schreibt sie ins NetworkManager-Profil der Schnittstelle (files.interface; wg0: per ip) und trägt sie im AD-DNS als <netbios_name>.<realm> ein"
         },
         "interface": {
           "type": "string",
@@ -54,7 +54,7 @@
               },
               "group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
-                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder); fehlt sie, legt der Abgleich sie leer an"
+                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder); fehlt sie, legt der Abgleich sie leer an. Beim Wechsel entfernt der Abgleich die Rechte der alten Gruppe, die er selbst gesetzt hat"
               },
               "read_group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
@@ -75,18 +75,6 @@
             }
           }
         },
-        "snapshots": {
-          "type": "object",
-          "additionalProperties": false,
-          "default": {},
-          "description": "Snapshots der Freigaben (Vorgängerversionen im Explorer), Namen wie zfs-auto-snapshot (zfs-auto-snap_<art>-JJJJ-MM-TT-hhmm, UTC). Anzahl je Art, 0 = aus",
-          "properties": {
-            "hourly": {"type": "integer", "minimum": 0, "maximum": 168, "default": 24},
-            "daily": {"type": "integer", "minimum": 0, "maximum": 366, "default": 14},
-            "weekly": {"type": "integer", "minimum": 0, "maximum": 104, "default": 8},
-            "monthly": {"type": "integer", "minimum": 0, "maximum": 120, "default": 12}
-          }
-        },
         "scan": {
           "type": "object",
           "additionalProperties": false,
@@ -97,7 +85,7 @@
             "min_protocol": {
               "enum": ["SMB2_10", "SMB3_00", "SMB3_11"],
               "default": "SMB2_10",
-              "description": "Kleinste SMB-Version für Scanner (viele Geräte können nur SMB2, ohne Verschlüsselung). Alle anderen Freigaben verlangen immer SMB3 mit Verschlüsselung"
+              "description": "Kleinste SMB-Version für Scanner, immer mit Signing; SMB1 nie. Geräte, die nur SMB1 können, schicken per Mail an das Belegpostfach von havora-dms (belege@<domain>). Alle anderen Freigaben verlangen immer SMB3 mit Verschlüsselung"
             }
           }
         }

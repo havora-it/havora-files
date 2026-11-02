@@ -24,15 +24,24 @@ datasets:
     properties: {recordsize: 16K}
   # Eltern der Freigaben: je Freigabe ein Kind-Dataset (legt bin/sync an,
   # mit Quota). POSIX-ACLs und xattrs im Inode (NT-ACL in user.NTACL)
+  # Vorgängerversionen: regelmäßige Snapshots zentral von havora-host
+  # (havora-snapshot.timer, storage.snapshots; Entscheidung Thorsten
+  # 2026-11-02), Kinder erben die Eigenschaft
   - name: files/shares
-    properties: {acltype: posixacl, xattr: sa, dnodesize: auto}
+    properties: {acltype: posixacl, xattr: sa, dnodesize: auto, "com.sun:auto-snapshot": "true"}
   # Scan-Eingang: Dateien wandern in den Eingangsordner von havora-dms;
   # Durchgangsordner ohne Snapshots
   - name: files/scan
     properties: {acltype: posixacl, xattr: sa, "com.sun:auto-snapshot": "false"}
 # identity: AD (Beitritt, Gruppen, DNS), host: Firewall und WireGuard
 requires: [host, identity]
+# Join-Konto (legt bin/sync über havora-samba-exec in OU=Havora-System an,
+# nur mit dem Recht, Computer in OU=Server,OU=Havora-System anzulegen und
+# zurückzusetzen; Entscheidung Thorsten 2026-11-02)
+ad_accounts: [havora-files-join]
 secrets:
+  # Passwort des Join-Kontos havora-files-join
+  - {name: files_join, type: password}
   # Passwort des lokalen Scan-Kontos (nur auf dem Dateiserver, nicht im AD;
   # 32 Zeichen ohne Sonderzeichen, für Bedienfelder von Scannern)
   - {name: files_scan, type: password}
@@ -74,14 +83,14 @@ files:
     owner: hv-files
     reload: [havora-files-samba.service]
     restart: true
-  # Einstellungen der Abgleich-, Snapshot- und Scan-Dienste (root), ohne
+  # Einstellungen der Abgleich- und Scan-Dienste (root), ohne
   # Secrets; ein Neustart des Timers stößt den Abgleich nach 1 min an
   - template: files.json.j2
     dest: /etc/havora/files.json
     reload: [havora-files-address.service, havora-files-sync.timer]
     restart: true
-  # Beitritt zur Domäne: Passwort des Domänen-Administrators (Secret von
-  # havora-identity), nur für root, auf dem verschlüsselten Dataset
+  # Beitritt zur Domäne: Join-Konto havora-files-join (Secret files_join),
+  # nur für root, auf dem verschlüsselten Dataset
   - template: join.env.j2
     dest: "{{ home }}/join.env"
     mode: "0600"
@@ -96,5 +105,4 @@ quadlets:
 enable:
   - havora-files-address.service
   - havora-files-sync.timer
-  - havora-files-snapshot.timer
   - {unit: havora-files-scan.timer, when: "config.files.scan.enabled"}

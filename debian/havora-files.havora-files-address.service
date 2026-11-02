@@ -2,7 +2,10 @@
 Description=Havora Workspace: eigene Adresse des Dateiservers (files.address)
 # WireGuard bzw. die Netzwerkkarte muss stehen
 Wants=network-online.target
-After=network-online.target wg-quick@wg0.service
+After=network-online.target wg-quick@wg0.service NetworkManager.service
+# wg-quick legt wg0 bei jedem Neustart neu an: Adresse dann neu setzen
+# (auf Netzwerkkarten steht sie im NetworkManager-Profil, down tut dort nichts)
+PartOf=wg-quick@wg0.service
 ConditionPathExists=/etc/havora/files.json
 
 [Service]

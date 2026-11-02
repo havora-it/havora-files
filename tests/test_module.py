@@ -1,5 +1,5 @@
-"""Modul files: Vertrag, Schema, Templates, Quadlet, Adresse, Snapshots,
-Scan-Eingang, Abgleich und Status.
+"""Modul files: Vertrag, Schema, Templates, Quadlet, Adresse, Scan-Eingang,
+Join-Konto, Abgleich (ACLs, Austritt) und Status.
 
 Rendert wie havora-core (Jinja2, StrictUndefined, gleiche Globals), aber
 ohne dessen Paket: Die CI darf das private freehold-core nicht lesen.
@@ -53,8 +53,10 @@ def config(files=None, dms=True, interfaces=None):
     c = {
         "customer": {"id": "muster"},
         "domain": {"primary": "muster.de", "hostnames": {}},
-        "storage": {"pool": "rpool"},
-        "access": {"wireguard": {"address": "10.77.0.1/24"}, "internal_networks": ["192.168.10.0/24"]},
+        "storage": {"pool": "rpool", "snapshots": {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}},
+        "access": {"wireguard": {"address": "10.77.0.1/24", "peers": [
+            {"name": "laptop", "allowed_ips": ["10.77.0.10/32"]}]},
+            "internal_networks": ["192.168.10.0/24"]},
         "identity": {"realm": "ad.muster.de", "netbios_domain": "MUSTER"},
         "files": files_section(files),
     }
@@ -90,6 +92,11 @@ def test_module_contract():
     assert names == ["files", "files/lib", "files/shares", "files/scan"]
     shares = META["datasets"][2]["properties"]
     assert shares["acltype"] == "posixacl" and shares["xattr"] == "sa"
+    # Vorgängerversionen: Snapshots zentral von havora-host (storage.snapshots)
+    assert shares["com.sun:auto-snapshot"] == "true"
+    assert META["ad_accounts"] == [hf.JOIN_ACCOUNT]
+    assert {"name": "files_join", "type": "password"} in META["secrets"]
+    assert not (ROOT / "debian" / "havora-files.havora-files-snapshot.timer").exists()
     assert META["datasets"][3]["properties"]["com.sun:auto-snapshot"] == "false"
     assert set(META["requires"]) == {"host", "identity"}
     for f in META["files"]:
@@ -124,7 +131,7 @@ def test_schema():
             validator.validate(bad)
     d = files_section()
     assert d["netbios_name"] == "FILES" and d["admin_group"] == "Domain Admins"
-    assert d["snapshots"] == {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}
+    assert "snapshots" not in d
     assert d["scan"] == {"enabled": False, "min_protocol": "SMB2_10"}
 
 
@@ -195,7 +202,7 @@ def test_snapprefix_matches_own_names():
 def test_scan_env_and_join_env():
     assert render("scan.env.j2") == "HAVORA_SCAN_USER=scan\nHAVORA_SCAN_PASSWORD=geheim-files_scan\n"
     assert render("scan.env.j2", config({"address": "10.77.0.2"})) == "HAVORA_SCAN_USER=\n"
-    assert "HAVORA_JOIN_PASSWORD=geheim-samba_admin" in render("join.env.j2")
+    assert render("join.env.j2") == "HAVORA_JOIN_USER=havora-files-join\nHAVORA_JOIN_PASSWORD=geheim-files_join\n"
 
 
 def test_files_json():
@@ -204,6 +211,7 @@ def test_files_json():
     assert data["interface"] is None and data["realm"] == "ad.muster.de"
     assert data["scan"] == {"enabled": True, "target": "/srv/hv/dms/consume"}
     assert data["shares"][0]["quota"] == "200G"
+    assert data["snapshots"] == {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}
     assert "geheim" not in json.dumps(data)
     data = json.loads(render("files.json.j2", config(SHARES, dms=False)))
     assert data["scan"]["target"] is None
@@ -246,6 +254,7 @@ def test_quadlet():
     ("10.77.0.255", [], ["Broadcast"]),
     ("10.77.0.2", [{"name": "Scan", "group": "x"}], ["reserviert"]),
     ("10.77.0.2", [{"name": "a", "group": "x"}, {"name": "A", "group": "y"}], ["doppelt"]),
+    ("10.77.0.10", [], ["WireGuard-Peer laptop"]),
 ])
 def test_check_config(address, shares, expected):
     cfg = config({"address": address, "shares": shares})
@@ -267,11 +276,12 @@ class Fake:
     """Nimmt Befehle auf; Antworten per Präfix-Tabelle (erstes passendes)."""
 
     def __init__(self, answers=None):
-        self.calls, self.envs, self.answers = [], [], list(answers or [])
+        self.calls, self.envs, self.inputs, self.answers = [], [], [], list(answers or [])
 
     def __call__(self, args, input=None, env=None, timeout=120, check=False):
         self.calls.append(args)
         self.envs.append(env)
+        self.inputs.append(input)
         for prefix, rc, out in self.answers:
             if args[:len(prefix)] == prefix or (prefix and prefix[0] == "*" and prefix[1] in args):
                 result = types.SimpleNamespace(returncode=rc, stdout=out, stderr="" if rc == 0 else out)
@@ -297,8 +307,9 @@ def test_resolve_interface_and_address(tmp_path, monkeypatch):
     fake = Fake([(["ip", "-j", "-4", "addr"], 0, addr)])
     conf = conf_json()
     assert hf.resolve_interface(conf, fake) == "wg0"
+    # wg0 (wg-quick, nicht von NM verwaltet): per ip, ohne ARP
     assert hf.address_up(conf, fake) == "10.77.0.2/32 auf wg0 gesetzt"
-    assert fake.has("add", "10.77.0.2/32", "wg0")
+    assert fake.has("add", "10.77.0.2/32", "wg0") and not fake.has("arping")
     # LAN: Karte aus der Route; über ein Gateway nur mit files.interface
     lan = dict(conf, address="192.168.10.20")
     route = Fake([(["ip", "-j", "-4", "route"], 0, json.dumps([{"dev": "eth1", "prefsrc": "192.168.10.5"}]))])
@@ -315,37 +326,59 @@ def test_resolve_interface_and_address(tmp_path, monkeypatch):
     assert hf.address_down(fake2).startswith("10.77.0.3")
 
 
-# --- Snapshots ----------------------------------------------------------------
-
-COUNTS = {"hourly": 24, "daily": 14, "weekly": 8, "monthly": 12}
-
-
-def test_snapshot_plan_first_and_due():
-    create, destroy = hf.snapshot_plan([], COUNTS, T0)
-    assert create == [f"zfs-auto-snap_{label}-2026-11-05-0920" for label in COUNTS] and destroy == []
-    names = create + ["update-apt-2026-11-05-0300", "manual"]
-    # 59 min später (Timer etwas früher): nur hourly fällig
-    create, destroy = hf.snapshot_plan(names, COUNTS, T0 + 3540)
-    assert create == ["zfs-auto-snap_hourly-2026-11-05-1019"] and destroy == []
-    # 30 min später: nichts
-    assert hf.snapshot_plan(names, COUNTS, T0 + 1800) == ([], [])
+LAN_ADDR = json.dumps([{"ifname": "eth1", "addr_info": [{"local": "192.168.10.5"}]}])
+ROUTE = json.dumps([{"dev": "eth1", "prefsrc": "192.168.10.5"}])
+ACTIVE = "1111-aaaa:eth1\n2222-bbbb:lo\n"
 
 
-def test_snapshot_plan_prunes_and_zero_disables():
-    hourly = [f"zfs-auto-snap_hourly-2026-11-04-{h:02d}00" for h in range(24)]
-    create, destroy = hf.snapshot_plan(hourly, {"hourly": 24}, T0)
-    assert create == ["zfs-auto-snap_hourly-2026-11-05-0920"]
-    assert destroy == ["zfs-auto-snap_hourly-2026-11-04-0000"]
-    create, destroy = hf.snapshot_plan(hourly, {"hourly": 0}, T0)
-    assert create == [] and len(destroy) == 24
+def test_tunnel_by_flags(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "SYSFS_NET", tmp_path)
+    for name, flags in (("eth1", "0x1003"), ("wg0", "0x90"), ("dummy0", "0xc3")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "flags").write_text(flags + "\n")
+    assert [hf.tunnel(n) for n in ("eth1", "wg0", "dummy0")] == [False, True, True]
+    assert hf.tunnel("wg9") and not hf.tunnel("eth9")        # unbekannt: nach Name
 
 
-def test_snapshot_runs_recursive():
-    out = "rpool/hv/files/shares@zfs-auto-snap_hourly-2026-11-05-0800\n"
-    fake = Fake([(["zfs", "list"], 0, out)])
-    create, destroy = hf.snapshot(conf_json(), fake, T0)
-    assert fake.has("zfs", "snapshot", "-r", "rpool/hv/files/shares@zfs-auto-snap_hourly-2026-11-05-0920")
-    assert len(create) == 4 and destroy == []
+def test_address_networkmanager(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
+    monkeypatch.setattr(hf, "SYSFS_NET", tmp_path / "keins")
+    lan = dict(conf_json(), address="192.168.10.20")
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, LAN_ADDR), (["ip", "-j", "-4", "route"], 0, ROUTE),
+                 (["nmcli", "-t"], 0, ACTIVE), (["nmcli", "-g"], 0, "192.168.10.5/24\n"),
+                 (["arping"], 0, "")])
+    assert hf.address_up(lan, fake) == "192.168.10.20/32 ins NetworkManager-Profil von eth1 geschrieben"
+    assert fake.has("arping", "-D", "-I", "eth1", "192.168.10.20")
+    assert fake.has("nmcli", "connection", "modify", "1111-aaaa", "+ipv4.addresses", "192.168.10.20/32")
+    assert fake.has("nmcli", "device", "reapply", "eth1") and not fake.has("ip", "addr", "add")
+    assert json.loads((tmp_path / "address.json").read_text())["method"] == "nm"
+    # beim Stoppen der Unit bleibt sie im Profil
+    assert hf.address_down(fake) == "nichts zu entfernen"
+    # schon im Profil und gesetzt: nichts zu tun, kein ARP
+    addr = json.dumps([{"ifname": "eth1", "addr_info": [{"local": "192.168.10.5"}, {"local": "192.168.10.20"}]}])
+    again = Fake([(["ip", "-j", "-4", "addr"], 0, addr), (["nmcli", "-t"], 0, ACTIVE),
+                  (["nmcli", "-g"], 0, "192.168.10.5/24, 192.168.10.20/32\n")])
+    assert hf.address_up(lan, again) == "192.168.10.20/32 im NetworkManager-Profil von eth1"
+    assert not again.has("modify") and not again.has("arping")
+    # Wechsel: alte Adresse aus dem Profil
+    change = Fake([(["ip", "-j", "-4", "addr"], 0, addr), (["ip", "-j", "-4", "route"], 0, ROUTE),
+                   (["nmcli", "-t"], 0, ACTIVE), (["nmcli", "-g"], 0, "192.168.10.5/24, 192.168.10.20/32\n"),
+                   (["arping"], 0, "")])
+    hf.address_up(dict(lan, address="192.168.10.21"), change)
+    assert change.has("modify", "-ipv4.addresses", "192.168.10.20/32")
+    assert change.has("modify", "+ipv4.addresses", "192.168.10.21/32")
+
+
+def test_address_taken_in_lan(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
+    monkeypatch.setattr(hf, "SYSFS_NET", tmp_path / "keins")
+    lan = dict(conf_json(), address="192.168.10.20")
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, LAN_ADDR), (["ip", "-j", "-4", "route"], 0, ROUTE),
+                 (["nmcli", "-t"], 0, ACTIVE), (["arping"], 1, "")])
+    with pytest.raises(hf.FilesError, match="schon vergeben"):
+        hf.address_up(lan, fake)
+    assert not fake.has("modify") and not fake.has("ip", "addr", "add")
+    assert not (tmp_path / "address.json").exists()
 
 
 # --- Scan-Eingang -------------------------------------------------------------
@@ -377,7 +410,7 @@ def env(tmp_path, monkeypatch):
     home = tmp_path / "files"
     for name in ("Buchhaltung", "Projekte"):
         (home / "shares" / name).mkdir(parents=True)
-    (home / "join.env").write_text("HAVORA_JOIN_USER=Administrator\nHAVORA_JOIN_PASSWORD=geheim-admin\n")
+    (home / "join.env").write_text("HAVORA_JOIN_USER=havora-files-join\nHAVORA_JOIN_PASSWORD=geheim-join\n")
     monkeypatch.setattr(hf, "HOME", home)
     monkeypatch.setattr(hf, "STATE_DIR", home / ".sync")
     monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
@@ -387,12 +420,18 @@ def env(tmp_path, monkeypatch):
 
 
 ADDR = json.dumps([{"ifname": "wg0", "addr_info": [{"local": "10.77.0.1"}]}])
+SID = "S-1-5-21-1-2-3-1150"
+JOIN_SHOW = ([hf.SAMBA_EXEC, "samba-tool", "user", "show", hf.JOIN_ACCOUNT, "--attributes=objectSid"], 0,
+             f"dn: CN=havora-files-join,OU=Havora-System,DC=ad,DC=muster,DC=de\nobjectSid: {SID}\n")
 OWNER = (os.getuid(), os.getgid())
 
 
 def test_sync_first_run_joins(env):
     fake = Fake([
         (["ip", "-j", "-4", "addr"], 0, ADDR),
+        JOIN_SHOW,
+        ([hf.SAMBA_EXEC, "samba-tool", "user", "show", hf.JOIN_ACCOUNT], 255, "nicht gefunden"),
+        ([hf.SAMBA_EXEC, "samba-tool", "ou", "listobjects"], 255, "nicht gefunden"),
         ([hf.SAMBA_EXEC, "samba-tool", "group", "show", "Projekte"], 0, ""),
         ([hf.SAMBA_EXEC, "samba-tool", "group", "show"], 255, "nicht gefunden"),
         (["zfs", "list", "-H", "-o", "name,quota"], 0,
@@ -410,20 +449,96 @@ def test_sync_first_run_joins(env):
     assert report["shares_created"] == ["Buchhaltung"] and report["orphans"] == ["Alt"]
     assert fake.has("zfs", "create", "-o", "quota=200G", "rpool/hv/files/shares/Buchhaltung")
     assert fake.has("zfs", "set", "quota=none", "rpool/hv/files/shares/Projekte")
+    # Join-Konto in OU Havora-System, Passwort über stdin, OU für Computer mit Rechten
+    assert fake.has("samba-tool", "user", "add", hf.JOIN_ACCOUNT, "--random-password", "--userou=OU=Havora-System")
+    setpw = fake.has("samba-tool", "user", "setpassword", hf.JOIN_ACCOUNT)[0]
+    assert fake.inputs[fake.calls.index(setpw)] == "geheim-join\ngeheim-join\n"
+    assert fake.has("setexpiry", hf.JOIN_ACCOUNT, "--noexpiry")
+    assert fake.has("group", "addmembers", "havora-service-accounts", hf.JOIN_ACCOUNT)
+    assert fake.has("samba-tool", "ou", "create", "OU=Server,OU=Havora-System")
+    acls = fake.has("samba-tool", "dsacl", "set", "--objectdn=OU=Server,OU=Havora-System,DC=ad,DC=muster,DC=de")
+    assert len(acls) == len(hf.JOIN_ACES) and all(SID in a[-1] for a in acls)
+    assert "--sddl=(OA;;CC;bf967a86-0de6-11d0-a285-00aa003049e2;;" + SID + ")" in acls[0]
+    assert not [c for c in fake.calls if "Administrator" in c or "samba_admin" in " ".join(c)]
     joins = fake.has("net", "ads", "join")
     assert len(joins) == 1 and "-e" in joins[0] and "PASSWD" in joins[0]
-    # Passwort nie auf der Kommandozeile, nur in der Umgebung
-    assert not [c for c in fake.calls if any("geheim-admin" in a for a in c)]
-    assert fake.envs[fake.calls.index(joins[0])]["PASSWD"] == "geheim-admin"
+    assert joins[0][-3:] == ["-U", hf.JOIN_ACCOUNT, "createcomputer=Havora-System/Server"]
+    # Passwort nie auf der Kommandozeile, nur in der Umgebung bzw. stdin
+    assert not [c for c in fake.calls if any("geheim-join" in a for a in c)]
+    assert fake.envs[fake.calls.index(joins[0])]["PASSWD"] == "geheim-join"
+    assert report["join_account"][0] == "Konto havora-files-join angelegt"
+    assert oct((env / ".sync" / "join.json").stat().st_mode & 0o777) == "0o600"
     assert fake.has("touch", hf.MARKER) and fake.has("restart", hf.UNIT)
     acl = fake.has("setfacl", "/srv/shares/Projekte")[0]
     assert "g:101106:rwx,d:g:101106:rwx,g:100512:rwx,d:g:100512:rwx,g:101107:rx,d:g:101107:rx" in acl[-2]
     assert report["dns"] is True and report["snapshots_visible"] is None
+    saved = json.loads((env / ".sync" / "acl.json").read_text())
+    assert saved["Projekte"] == [[100512, "rwx"], [101106, "rwx"], [101107, "rx"]]
+
+
+def test_sync_acl_removes_own_stale_entries(env):
+    """Gruppenwechsel: nur selbst gesetzte, nicht mehr geltende Einträge weg."""
+    (env / ".sync").mkdir()
+    (env / ".sync" / "join.json").write_text(json.dumps(
+        {"password": __import__("hashlib").sha256(b"geheim-join").hexdigest(), "acl": SID}))
+    (env / ".sync" / "acl.json").write_text(json.dumps(
+        {"Projekte": [[100512, "rwx"], [101999, "rwx"], [101107, "rx"]], "Weg": [[1, "rx"]]}))
+    fake = Fake([
+        (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
+        ([hf.SAMBA_EXEC, "samba-tool", "group", "listmembers"], 0, "havora-files-join\n"),
+        (["zfs", "list", "-H", "-o", "name,quota"], 0,
+         "rpool/hv/files/shares\tnone\nrpool/hv/files/shares/Buchhaltung\t200G\n"
+         "rpool/hv/files/shares/Projekte\tnone\n"),
+        (["zfs", "list", "-H", "-t", "snapshot"], 0, ""),
+        (["*", "getent"], 0, "10.77.0.2 STREAM files.ad.muster.de\n"),
+        (["*", "--group-info=GG Buchhaltung"], 0, "GG Buchhaltung:x:101105:\n"),
+        (["*", "--group-info=Domain Admins"], 0, "Domain Admins:x:100512:\n"),
+        (["*", "--group-info=Projekte"], 0, "Projekte:x:101106:\n"),
+        (["*", "--group-info=Praktikanten"], 0, "Praktikanten:x:101107:\n"),
+    ])
+    report = hf.sync(conf_json(), fake, owner=OWNER)
+    # zweiter Lauf: Konto, Passwort, Rechte unverändert
+    assert report["join_account"] == []
+    assert not fake.has("setpassword") and not fake.has("dsacl") and not fake.has("addmembers")
+    removed = fake.has("setfacl", "-x")
+    assert removed == [[*removed[0][:-3], "-x", "g:101999,d:g:101999", "/srv/shares/Projekte"]]
+    assert report["acl_removed"] == {"Projekte": [101999]}
+    saved = json.loads((env / ".sync" / "acl.json").read_text())
+    assert set(saved) == {"Buchhaltung", "Projekte"}
+
+
+def test_module_disabled(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=990, pw_gid=990))
+    quadlets, cfg = tmp_path / "users", tmp_path / "havora.yaml"
+    (quadlets / "990").mkdir(parents=True)
+    cfg.write_text("modules: {optional: [dms]}\n")
+    assert hf.module_disabled(cfg, quadlets) is True
+    (quadlets / "990" / "havora-files-samba.container").write_text("")
+    assert hf.module_disabled(cfg, quadlets) is False          # Quadlet noch da
+    (quadlets / "990" / "havora-files-samba.container").unlink()
+    cfg.write_text("modules:\n  optional: [files]\n")
+    assert hf.module_disabled(cfg, quadlets) is False          # noch aktiviert
+    assert hf.module_disabled(tmp_path / "fehlt.yaml", quadlets) is False
+
+
+def test_leave(env, tmp_path):
+    (env / "lib").mkdir()
+    (env / "lib" / "havora-joined").write_text("")
+    hf.write_json(hf.ADDRESS_STATE, {"address": "192.168.10.20", "interface": "eth1", "method": "nm",
+                                     "uuid": "1111-aaaa"})
+    fake = Fake([(["nmcli", "-g"], 0, "192.168.10.5/24, 192.168.10.20/32\n")])
+    steps = hf.leave(conf_json(), fake)
+    assert fake.has(hf.SAMBA_EXEC, "samba-tool", "user", "disable", "FILES$")
+    assert not fake.has("delete") and not fake.has("leave")
+    assert fake.has("nmcli", "connection", "modify", "1111-aaaa", "-ipv4.addresses", "192.168.10.20/32")
+    assert fake.has("systemctl", "disable", "--now", "havora-files-sync.timer")
+    assert not (env / "lib" / "havora-joined").exists() and not hf.ADDRESS_STATE.exists()
+    assert steps[0] == "Computerkonto FILES$ deaktiviert"
 
 
 def test_sync_joined_registers_dns_and_checks_snapshots(env):
     fake = Fake([
-        (["ip", "-j", "-4", "addr"], 0, ADDR),
+        (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
         (["zfs", "list", "-H", "-o", "name,quota"], 0,
          "rpool/hv/files/shares\tnone\nrpool/hv/files/shares/Buchhaltung\t200G\n"
          "rpool/hv/files/shares/Projekte\tnone\n"),
@@ -443,7 +558,8 @@ def test_sync_joined_registers_dns_and_checks_snapshots(env):
 
 def test_sync_container_inactive(env, monkeypatch):
     monkeypatch.setenv("HAVORA_FILES_UNIT_STATE", "failed")
-    fake = Fake([(["ip", "-j", "-4", "addr"], 0, ADDR), (["zfs", "list"], 0, "rpool/hv/files/shares\tnone\n")])
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
+                 (["zfs", "list"], 0, "rpool/hv/files/shares\tnone\n")])
     with pytest.raises(hf.FilesError, match="nicht aktiv"):
         hf.sync(conf_json(), fake, owner=OWNER)
 

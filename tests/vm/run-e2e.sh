@@ -18,6 +18,8 @@
 #   IMAGES=override: Images von havora-dms aus registry.havora-it.de/dms-e2e/…
 #     (dms-images.sh aus freehold-dms)
 #   SKIP_SETUP=1: VM aus einem früheren Lauf (--keep) weiterverwenden
+#   <eingabe>/samba-image.tar (optional): Image havora-identity/samba:4.24
+#     für hv-files laden (podman save), Container neu starten
 set -u
 input=$(cd "$1" && pwd)
 keep=${2:-}
@@ -116,6 +118,8 @@ check "Alle Container healthy (≤ 10 min)" fc wait-healthy "$(now)" 600
 check "Zertifikat *.$domain von der ACME-CA" pc zertifikat
 check "Adresse 10.77.0.2/32 auf wg0" sut "ip -4 -o addr show dev wg0 | grep -q 'inet 10.77.0.2/32'"
 
+# Lokal gebautes Samba-Image (z. B. vor dem Merge in freehold-images) für hv-files
+[ -f "$input/samba-image.tar" ] && check "Test-Image havora-identity/samba für hv-files (samba-image.tar)" fe image
 echo "== Dateiserver"
 check "Vorbereitung: smbclient, AD-Nutzer" fe prepare
 check "Beitritt zur Domäne (Abgleich), DNS, winbind" fe join

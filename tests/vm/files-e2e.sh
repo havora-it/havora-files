@@ -184,6 +184,15 @@ network)
 	ip netns exec lan timeout 3 bash -c "</dev/tcp/172.31.99.1/445"
 	echo "OK DC weiter auf 172.31.99.1:445"
 	;;
+image)
+	# Image aus /root/e2e/samba-image.tar für hv-files laden, Container neu
+	install -m 0644 /root/e2e/samba-image.tar /tmp/samba-image.tar
+	$as_files podman load -q -i /tmp/samba-image.tar
+	rm -f /tmp/samba-image.tar
+	systemctl --user -M hv-files@ restart havora-files-samba.service
+	$as_files podman exec havora-files-samba sh -c 'ls /usr/lib/*/libnss_winbind.so.2 && grep "^passwd:" /etc/nsswitch.conf'
+	echo "OK Image mit libnss-winbind, nsswitch mit winbind"
+	;;
 acl)
 	# Gruppenwechsel: alte Gruppe (von havora gesetzt) weg, Hand-ACL bleibt
 	gid() { $as_files podman exec havora-files-samba wbinfo --group-info="$1" | cut -d: -f3; }

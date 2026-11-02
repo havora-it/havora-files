@@ -605,10 +605,10 @@ def leave(conf, runner=run):
     Timer und die Adress-Unit abschalten. Daten, Datasets und Join-Konto
     bleiben. Rückgabe: Liste der Schritte."""
     steps = []
-    account = f"{conf['netbios_name']}$"
-    if samba(["samba-tool", "user", "show", account], runner, check=False).returncode == 0:
-        samba(["samba-tool", "user", "disable", account], runner)
-        steps.append(f"Computerkonto {account} deaktiviert")
+    # samba-tool user show findet keine Computerkonten; disable mit Filter schon
+    if samba(["samba-tool", "computer", "show", conf["netbios_name"]], runner, check=False).returncode == 0:
+        samba(["samba-tool", "user", "disable", f"--filter=(sAMAccountName={conf['netbios_name']}$)"], runner)
+        steps.append(f"Computerkonto {conf['netbios_name']}$ deaktiviert")
     marker = HOME / "lib" / "havora-joined"
     if marker.exists():
         marker.unlink()

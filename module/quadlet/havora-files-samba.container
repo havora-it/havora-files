@@ -48,8 +48,9 @@ AutoUpdate=registry
 
 [Service]
 ExecStartPre=mkdir -p %h/etc %h/lib
-# Neue smb.conf ohne Trennen der Verbindungen
-ExecReload=podman exec havora-files-samba smbcontrol smbd reload-config
+# Neue smb.conf ohne Trennen der Verbindungen; vor dem Beitritt läuft kein
+# smbd (Fehler egal, beim Start liest er die neue ohnehin)
+ExecReload=-podman exec havora-files-samba smbcontrol smbd reload-config
 Restart=on-failure
 RestartSec=10s
 TimeoutStartSec=300

@@ -8,6 +8,9 @@
 # 3. winbindd im Hintergrund, smbd im Vordergrund.
 set -eu
 mkdir -p /var/lib/samba/private /var/cache/samba /run/samba
+# AD-Konten und -Gruppen per NSS über winbind (libnss-winbind im Image);
+# ohne das findet smbd zu den IDs keine Konten (check_account)
+sed -i -E 's/^(passwd|group):[[:space:]]+files$/\1: files winbind/' /etc/nsswitch.conf
 scan_uid=2999
 if [ -n "${HAVORA_SCAN_USER:-}" ]; then
 	getent group "$HAVORA_SCAN_USER" >/dev/null || groupadd -g "$scan_uid" "$HAVORA_SCAN_USER"

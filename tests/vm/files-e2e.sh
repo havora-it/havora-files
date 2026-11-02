@@ -43,7 +43,7 @@ join)
 	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
 	samba-tool computer show FILES | grep -q '^dn: CN=FILES,OU=Server,OU=Havora-System,'
 	echo "OK Computerkonto FILES\$ in OU=Server,OU=Havora-System"
-	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
+	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
 	echo "OK Computerkonto aktiv"
 	samba-tool user show havora-files-join | grep -q '^dn: CN=havora-files-join,OU=Havora-System,'
 	samba-tool group listmembers havora-service-accounts | grep -qx havora-files-join
@@ -250,7 +250,7 @@ disable)
 	havora module disable files >/tmp/files-disable.txt 2>&1 || { tail -5 /tmp/files-disable.txt; exit 1; }
 	systemctl start havora-files-sync.service
 	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s.get("left"), s; print("OK", "; ".join(s["steps"]))'
-	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit !($2 % 4 >= 2) }'
+	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit !($2 % 4 >= 2) }'
 	echo "OK Computerkonto FILES\$ deaktiviert, nicht gelöscht"
 	! ip -4 -o addr | grep -q "inet $addr/"
 	echo "OK $addr entfernt"
@@ -269,7 +269,7 @@ enable)
 		sleep 10
 	done
 	$as_files podman exec havora-files-samba net ads testjoin
-	samba-tool user show 'FILES$' --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
+	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
 	echo "OK wieder in der Domäne, Computerkonto aktiv"
 	ip -4 -o addr show dev wg0 | grep -q "inet $addr/32"
 	echo "OK Adresse wieder gesetzt"

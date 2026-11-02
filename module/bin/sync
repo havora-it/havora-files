@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -I
+"""Abgleich des Dateiservers (havora-files-sync.service, root):
+1. files.address auf die Schnittstelle legen,
+2. fehlende AD-Gruppen der Freigaben anlegen (havora-samba-exec),
+3. Dataset je Freigabe mit Quota (Eigentümer hv-files),
+4. Beitritt zur Domäne, falls nötig (Administrator aus join.env, Passwort
+   nur per Umgebung), danach Neustart des Containers,
+5. DNS-Eintrag <netbios_name>.<realm>, ACLs der Freigaben, Sichtbarkeit
+   der Snapshots.
+Ergebnis in /srv/hv/files/.sync/state.json (für bin/status)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+import datetime  # noqa: E402
+import subprocess  # noqa: E402
+
+conf = hf.read_config()
+stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+try:
+    report = hf.sync(conf)
+except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError) as e:
+    previous = hf.read_json(hf.STATE_DIR / "state.json") or {}
+    hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": False, "error": str(e),
+                                                "joined": previous.get("joined", False)})
+    print(f"havora-files sync: {e}", file=sys.stderr)
+    sys.exit(1)
+hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": True, **report})
+print(f"Abgleich OK: {report['address']}; Gruppen neu: {', '.join(report['groups_created']) or 'keine'}; "
+      f"Freigaben neu: {', '.join(report['shares_created']) or 'keine'}")

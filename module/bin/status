@@ -1,0 +1,28 @@
+#!/usr/bin/python3 -I
+"""Dienste Dateiserver, Dateiserver Vorgängerversionen und Dateiserver
+Scan-Eingang für havora status (module.yaml: status_checks), nur lesend."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+conf = hf.read_config()
+state = hf.read_json(hf.STATE_DIR / "state.json")
+try:
+    addresses = hf.local_addresses()
+except (hf.FilesError, OSError, ValueError):
+    addresses = {}
+try:
+    snaps = hf.list_snapshots(f"{conf['dataset']}/shares")
+except (hf.FilesError, OSError):
+    snaps = []
+scan = (0, 0, None)
+if conf["scan"]["enabled"]:
+    try:
+        count, oldest = hf.scan_waiting(hf.HOME / "scan")
+        scan = (count, oldest, (hf.read_json(hf.STATE_DIR / "scan.json") or {}).get("error"))
+    except OSError as e:
+        scan = (0, 0, f"Scan-Eingang nicht lesbar ({e})")
+for out in hf.status_lines(conf, state, hf.unit_state(), addresses, snaps, scan, hf.now()):
+    print(out)

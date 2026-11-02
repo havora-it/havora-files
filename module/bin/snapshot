@@ -1,0 +1,16 @@
+#!/usr/bin/python3 -I
+"""Snapshots der Freigaben (Vorgängerversionen): rekursiv auf
+<pool>/hv/files/shares, Namen wie zfs-auto-snapshot (UTC), Anzahl je Art
+aus files.snapshots; havora-files-snapshot.timer (stündlich), root."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+try:
+    created, destroyed = hf.snapshot(hf.read_config())
+except (hf.FilesError, OSError, ValueError) as e:
+    print(f"havora-files snapshot: {e}", file=sys.stderr)
+    sys.exit(1)
+print(f"angelegt: {', '.join(created) or 'keiner'}; gelöscht: {len(destroyed)}")

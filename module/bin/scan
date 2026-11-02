@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+"""Scan-Eingang: fertige Dateien (1 min unverändert) aus /srv/hv/files/scan
+in den Eingangsordner von havora-dms; havora-files-scan.timer, root.
+Fehler landen in /srv/hv/files/.sync/scan.json für havora status."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+conf = hf.read_config()
+if not conf["scan"]["enabled"] or not conf["scan"]["target"]:
+    sys.exit(0)
+try:
+    moved = hf.scan_move(hf.HOME / "scan", conf["scan"]["target"])
+except OSError as e:
+    hf.write_json(hf.STATE_DIR / "scan.json", {"error": str(e)})
+    print(f"havora-files scan: {e}", file=sys.stderr)
+    sys.exit(1)
+hf.write_json(hf.STATE_DIR / "scan.json", {"error": None})
+for name in moved:
+    print(f"an das Dokumentenarchiv übergeben: {name}")

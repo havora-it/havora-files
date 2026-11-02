@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "files_ad_group": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\"\\[\\]:;|=+*?<>/\\\\,#\\t\\n\\r]+$",
+      "description": "Name einer AD-Gruppe (sAMAccountName)"
+    }
+  },
+  "properties": {
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address"],
+      "description": "Dateiserver havora-files: Samba-Mitgliedsserver im AD von havora-identity mit eigener interner Adresse. Netzlaufwerke \\\\<netbios_name>\\<freigabe> mit Rechten aus AD-Gruppen, Vorgängerversionen aus ZFS-Snapshots, optional Scan-Freigabe für havora-dms. Nur über WireGuard bzw. interne Netzwerkkarten und Netze erreichbar, nie öffentlich.",
+      "properties": {
+        "address": {
+          "type": "string",
+          "format": "ipv4",
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$",
+          "description": "Zweite interne IPv4-Adresse nur für den Dateiserver (Port 445 gehört auf der Dienst-Adresse dem DC). Muss im WireGuard-Netz (access.wireguard.address) oder in access.internal_networks liegen und sonst unbenutzt sein. havora legt sie zusätzlich auf die Schnittstelle (files.interface) und trägt sie im AD-DNS als <netbios_name>.<realm> ein"
+        },
+        "interface": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,15}$",
+          "description": "Schnittstelle für files.address; Standard: wg0 im WireGuard-Netz, sonst die Karte, deren Netz die Adresse enthält"
+        },
+        "netbios_name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9-]{0,14}$",
+          "default": "FILES",
+          "description": "Name des Servers im AD (Computerkonto, DNS-Name <name>.<realm>, \\\\<name> im Explorer); nach dem Beitritt nicht mehr ändern"
+        },
+        "admin_group": {
+          "allOf": [{"$ref": "#/$defs/files_ad_group"}],
+          "default": "Domain Admins",
+          "description": "Vollzugriff auf alle Freigaben (Rechte im Explorer pflegen)"
+        },
+        "shares": {
+          "type": "array",
+          "default": [],
+          "description": "Freigaben, je eine als eigenes Dataset <pool>/hv/files/shares/<name>. Eine entfernte Freigabe ist nicht mehr erreichbar, ihre Daten bleiben (havora status nennt sie)",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "group"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+                "description": "Freigabename (\\\\server\\name) und Name des Datasets; nicht scan, homes, global, ipc$, print$"
+              },
+              "group": {
+                "allOf": [{"$ref": "#/$defs/files_ad_group"}],
+                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder); fehlt sie, legt der Abgleich sie leer an"
+              },
+              "read_group": {
+                "allOf": [{"$ref": "#/$defs/files_ad_group"}],
+                "description": "optional: AD-Gruppe nur mit Leserecht"
+              },
+              "quota": {
+                "type": "string",
+                "pattern": "^([1-9][0-9]*[KMGT]|none)$",
+                "default": "none",
+                "description": "Höchstgröße inkl. Snapshots (ZFS quota), z. B. 200G; none = unbegrenzt"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[^\\n\\r\\[\\]]*$",
+                "description": "Beschreibung im Explorer"
+              }
+            }
+          }
+        },
+        "snapshots": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "description": "Snapshots der Freigaben (Vorgängerversionen im Explorer), Namen wie zfs-auto-snapshot (zfs-auto-snap_<art>-JJJJ-MM-TT-hhmm, UTC). Anzahl je Art, 0 = aus",
+          "properties": {
+            "hourly": {"type": "integer", "minimum": 0, "maximum": 168, "default": 24},
+            "daily": {"type": "integer", "minimum": 0, "maximum": 366, "default": 14},
+            "weekly": {"type": "integer", "minimum": 0, "maximum": 104, "default": 8},
+            "monthly": {"type": "integer", "minimum": 0, "maximum": 120, "default": 12}
+          }
+        },
+        "scan": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "description": "Scan-Freigabe \\\\<netbios_name>\\scan für Scanner und Multifunktionsgeräte: lokales Konto <netbios_name>\\scan (nicht im AD, Passwort im Secret files_scan), darf nur diese Freigabe. Fertige Dateien wandern nach einer Minute in den Eingangsordner von havora-dms",
+          "properties": {
+            "enabled": {"type": "boolean", "default": false},
+            "min_protocol": {
+              "enum": ["SMB2_10", "SMB3_00", "SMB3_11"],
+              "default": "SMB2_10",
+              "description": "Kleinste SMB-Version für Scanner (viele Geräte können nur SMB2, ohne Verschlüsselung). Alle anderen Freigaben verlangen immer SMB3 mit Verschlüsselung"
+            }
+          }
+        }
+      }
+    }
+  }
+}

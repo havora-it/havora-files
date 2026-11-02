@@ -1,0 +1,60 @@
+{#- Samba-Mitglied rootless; eigene Adresse files.address (pasta -a), DNS
+    und Kerberos über den DC an der Dienst-Adresse -#}
+{% set address = config.files.address -%}
+[Unit]
+Description=Havora: Dateiserver (Samba-Mitgliedsserver)
+# Nur mit eingehängten Datasets (sonst landeten Daten im Home-Dataset)
+ConditionPathIsMountPoint=%h/lib
+ConditionPathIsMountPoint=%h/shares
+ConditionPathIsMountPoint=%h/scan
+
+[Container]
+# Gleiches Image wie der DC (Samba aus trixie-backports mit winbind,
+# smbclient, vfs_shadow_copy2, acl), Reihe 4.24
+Image=registry.havora-it.de/havora-identity/samba:4.24
+ContainerName=havora-files-samba
+LogDriver=journald
+HostName={{ config.files.netbios_name | lower }}
+# Samba sieht nur files.address und trägt sie ins AD-DNS ein (ohne -a
+# übernähme pasta die Adresse der Standardroute, auf einem VPS öffentlich)
+Network=pasta:-a,{{ address }}
+# Namen (AD-Zone, SRV-Einträge der KDCs) löst der DC an der Dienst-Adresse
+# auf; nftables leitet Port 53 dort auf Samba um
+DNS={{ facts.service_ip }}
+# Nur auf der internen Adresse; 445 → 20445 per nftables (files.nft)
+PublishPort={{ address }}:20445:445/tcp
+Volume=%h/etc:/etc/samba:ro
+Volume=%h/lib:/var/lib/samba
+# Freigaben: Kind-Datasets entstehen zur Laufzeit (bin/sync); rslave,
+# damit neue Einhängungen und die Snapshots unter .zfs/snapshot im
+# Container sichtbar werden
+Volume=%h/shares:/srv/shares:rslave
+Volume=%h/scan:/srv/scan
+Volume=/usr/share/havora/modules/files/lib/entrypoint:/usr/local/bin/havora-files-entry:ro
+Environment=KRB5_CONFIG=/etc/samba/krb5.conf
+# HAVORA_SCAN_USER, HAVORA_SCAN_PASSWORD (lokales Scan-Konto)
+EnvironmentFile=%h/scan.env
+# Vor dem Beitritt wartet der Container nur (bin/sync tritt per podman exec
+# bei); danach winbindd und smbd
+Exec=/usr/local/bin/havora-files-entry
+# Vor dem Beitritt gesund, sobald er läuft; danach SMB auf 445 und winbindd
+HealthCmd=sh -c 'test ! -e /var/lib/samba/havora-joined || { timeout 3 bash -c "</dev/tcp/127.0.0.1/445" && wbinfo -p >/dev/null; }'
+HealthInterval=30s
+HealthStartPeriod=60s
+HealthRetries=3
+Notify=healthy
+HealthOnFailure=kill
+AutoUpdate=registry
+
+[Service]
+ExecStartPre=mkdir -p %h/etc %h/lib
+# Neue smb.conf ohne Trennen der Verbindungen
+ExecReload=podman exec havora-files-samba smbcontrol smbd reload-config
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=300
+MemoryHigh=768M
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

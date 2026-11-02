@@ -1,0 +1,32 @@
+#!/bin/sh
+# Einstieg des Containers havora-files-samba (Samba-Mitgliedsserver).
+# 1. Lokales Scan-Konto (HAVORA_SCAN_USER, Passwort HAVORA_SCAN_PASSWORD):
+#    Unix-Konto im flüchtigen /etc des Containers, Passwort in passdb.tdb
+#    (/var/lib/samba, Dataset files/lib).
+# 2. Vor dem Beitritt zur Domäne nur warten: bin/sync tritt per podman exec
+#    bei, legt /var/lib/samba/havora-joined an und startet neu.
+# 3. winbindd im Hintergrund, smbd im Vordergrund.
+set -eu
+mkdir -p /var/lib/samba/private /var/cache/samba /run/samba
+scan_uid=2999
+if [ -n "${HAVORA_SCAN_USER:-}" ]; then
+	getent group "$HAVORA_SCAN_USER" >/dev/null || groupadd -g "$scan_uid" "$HAVORA_SCAN_USER"
+	getent passwd "$HAVORA_SCAN_USER" >/dev/null ||
+		useradd -M -N -u "$scan_uid" -g "$scan_uid" -d /nonexistent -s /usr/sbin/nologin "$HAVORA_SCAN_USER"
+	printf '%s\n%s\n' "$HAVORA_SCAN_PASSWORD" "$HAVORA_SCAN_PASSWORD" |
+		smbpasswd -s -a "$HAVORA_SCAN_USER" >/dev/null
+	smbpasswd -e "$HAVORA_SCAN_USER" >/dev/null
+elif pdbedit -u scan >/dev/null 2>&1; then
+	# Scan-Freigabe abgeschaltet: Konto entfernen
+	pdbedit -x -u scan >/dev/null
+fi
+unset HAVORA_SCAN_PASSWORD
+# Freigabe scan: das Scan-Konto schreibt, root (bin/scan auf dem Host) holt ab
+chown "$scan_uid:$scan_uid" /srv/scan
+chmod 0770 /srv/scan
+if [ ! -e /var/lib/samba/havora-joined ]; then
+	echo "havora-files: noch nicht in der Domäne, warte auf den Beitritt (havora-files-sync)"
+	exec sleep infinity
+fi
+winbindd --daemon --no-process-group
+exec smbd --foreground --no-process-group --debug-stdout

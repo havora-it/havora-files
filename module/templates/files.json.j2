@@ -1,0 +1,15 @@
+{#- Einstellungen von bin/sync, bin/snapshot, bin/scan und bin/status
+    (root), ohne Secrets. -#}
+{%- set files = config.files -%}
+{{ {"pool": config.storage.pool,
+    "dataset": config.storage.pool ~ "/hv/files",
+    "address": files.address,
+    "interface": files.interface | default(none),
+    "wireguard": config.access.wireguard.address,
+    "netbios_name": files.netbios_name,
+    "realm": config.identity.realm | lower,
+    "admin_group": files.admin_group,
+    "shares": files.shares,
+    "snapshots": files.snapshots,
+    "scan": {"enabled": files.scan.enabled,
+             "target": "/srv/hv/dms/consume" if config.dms is defined else none}} | tojson(indent=2) }}

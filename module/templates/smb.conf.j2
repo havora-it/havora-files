@@ -1,0 +1,94 @@
+{#- Samba-Mitgliedsserver (havora-files). Im Container: /etc/samba/smb.conf,
+    Freigaben unter /srv/shares/<name>, Scan-Eingang unter /srv/scan. -#}
+{%- set files = config.files -%}
+{%- set domain = config.identity.netbios_domain -%}
+{%- set scan = files.scan.enabled -%}
+# Von havora verwaltet (havora-files) – nicht von Hand ändern.
+[global]
+	netbios name = {{ files.netbios_name }}
+	workgroup = {{ domain }}
+	realm = {{ config.identity.realm | upper }}
+	security = ads
+	server role = member server
+	# Nur die eigene Adresse (im AD-DNS eingetragen) und Loopback
+	# (Healthcheck); pasta stellt im Container genau diese Adresse bereit
+	interfaces = lo {{ files.address }}
+	bind interfaces only = yes
+	smb ports = 445
+	disable netbios = yes
+
+	# IDs der AD-Konten: rid (fest aus der RID berechnet, gleich nach jedem
+	# Neuaufbau, ohne uidNumber im AD); alles andere (BUILTIN, fremde
+	# Domänen) tdb. Beide Bereiche liegen im subuid-Bereich von hv-files
+	idmap config * : backend = tdb
+	idmap config * : range = 3000000-3099999
+	idmap config {{ domain }} : backend = rid
+	idmap config {{ domain }} : range = 100000-2099999
+	winbind use default domain = yes
+	winbind refresh tickets = yes
+	winbind enum users = no
+	winbind enum groups = no
+	template shell = /usr/sbin/nologin
+	template homedir = /nonexistent
+
+	# SMB-Härtung wie beim DC (freehold-docs/betrieb/dc-haertung.md);
+	# {{ "Scanner dürfen SMB2 ohne Verschlüsselung (nur Freigabe scan)" if scan else "ohne Scan-Freigabe nur SMB 3.1.1" }}
+	server min protocol = {{ files.scan.min_protocol if scan else "SMB3_11" }}
+	server signing = mandatory
+	server smb encrypt = {{ "desired" if scan else "required" }}
+	server smb3 encryption algorithms = AES-256-GCM AES-256-CCM AES-128-GCM AES-128-CCM
+	ntlm auth = ntlmv2-only
+	restrict anonymous = 2
+	map to guest = never
+	access based share enum = yes
+
+	# NT-ACLs: rootless sind security.*-xattrs nicht schreibbar (wie DC)
+	vfs objects = acl_xattr
+	acl_xattr:security_acl_name = user.NTACL
+	map acl inherit = yes
+	inherit acls = yes
+	store dos attributes = yes
+
+	# Kein Druckdienst
+	load printers = no
+	printing = bsd
+	printcap name = /dev/null
+	disable spoolss = yes
+	log level = 1
+{% for share in files.shares %}
+
+[{{ share.name }}]
+{%- if share.description is defined %}
+	comment = {{ share.description }}
+{%- endif %}
+	path = /srv/shares/{{ share.name }}
+	read only = no
+	valid users = "@{{ share.group }}" "@{{ files.admin_group }}"{% if share.read_group is defined %} "@{{ share.read_group }}"{% endif %}
+{%- if share.read_group is defined %}
+	read list = "@{{ share.read_group }}"
+{%- endif %}
+	server smb encrypt = required
+	# Vorgängerversionen: Snapshots des Datasets (bin/snapshot), Namen wie
+	# zfs-auto-snapshot, UTC
+	vfs objects = acl_xattr shadow_copy2
+	shadow:snapdir = .zfs/snapshot
+	shadow:sort = desc
+	shadow:localtime = no
+	shadow:format = -%Y-%m-%d-%H%M
+	shadow:snapprefix = ^zfs-auto-snap_\(hourly\)\{0,1\}\(daily\)\{0,1\}\(weekly\)\{0,1\}\(monthly\)\{0,1\}\(frequent\)\{0,1\}
+	shadow:delimiter = -20
+{%- endfor %}
+{%- if scan %}
+
+[scan]
+	comment = Scan-Eingang (Dokumentenarchiv)
+	path = /srv/scan
+	read only = no
+	# Nur das lokale Scan-Konto (nicht im AD); kein AD-Konto sieht die
+	# Freigabe
+	valid users = {{ files.netbios_name }}\scan
+	browseable = no
+	create mask = 0640
+	directory mask = 0750
+	vfs objects =
+{%- endif %}

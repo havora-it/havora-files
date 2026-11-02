@@ -100,7 +100,7 @@ snapshots)
 	zfs get -H -o value com.sun:auto-snapshot rpool/hv/files/shares/Projekte | grep -qx true
 	systemctl start havora-snapshot.service
 	echo "OK havora-snapshot.timer aktiv, files/shares vorgesehen"
-	# Standard an für <pool>/hv (havora-core >= 0.34.0), scan ausgenommen
+	# Standard an für <pool>/hv (havora-core >= 0.37.0), scan ausgenommen
 	zfs list -H -t snapshot -o name -d 1 rpool/hv/dms | grep -q '@zfs-auto-snap_frequent-'
 	! zfs list -H -t snapshot -o name -d 1 rpool/hv/files/scan | grep -q zfs-auto-snap_
 	echo "OK auch andere Datasets (dms), files/scan ausgenommen"

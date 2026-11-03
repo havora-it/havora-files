@@ -30,7 +30,7 @@ for f in module.yaml schema.json quadlet/havora-files-samba.container lib/havora
 	templates/files.json.j2 templates/files.nft.j2; do
 	test -f "/usr/share/havora/modules/files/$f"
 done
-for f in bin/address bin/check bin/scan bin/status bin/sync lib/entrypoint; do
+for f in bin/address bin/check bin/leave bin/scan bin/status bin/sync lib/entrypoint; do
 	test -x "/usr/share/havora/modules/files/$f"
 done
 for u in havora-files-address.service havora-files-sync.service havora-files-sync.timer \

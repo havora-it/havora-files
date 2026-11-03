@@ -1,3 +1,14 @@
+havora-files (0.2.0) unstable; urgency=medium
+
+  * Austritt aus der Domäne beim Abschalten über den Hook bin/leave
+    (hooks.disable, havora-core >= 0.41.0): läuft in havora module
+    disable files vor dem Entfernen des Containers, hält Abgleich und Scan
+    an und tritt sofort aus statt erst beim nächsten Abgleich. Scheitert
+    er, bricht apply ab und versucht es erneut. Der Abgleich tritt nach dem
+    Abschalten weiter aus statt bei, falls ihn jemand von Hand startet.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 03 Nov 2026 23:30:00 +0100
+
 havora-files (0.1.0) unstable; urgency=medium
 
   * Erste Fassung: Dateiserver als Samba-Mitgliedsserver (rootless,

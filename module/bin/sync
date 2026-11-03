@@ -9,7 +9,9 @@
    nur per Umgebung), danach Neustart des Containers,
 5. DNS-Eintrag <netbios_name>.<realm>, ACLs der Freigaben (nicht mehr
    geltende eigene Einträge entfernen), Sichtbarkeit der Snapshots.
-Nach havora module disable files stattdessen Austritt (hf.leave).
+Nach havora module disable files tritt der Hook bin/leave aus (havora-core
+>= 0.41.0). Startet jemand den Abgleich danach von Hand, tritt er
+ebenfalls aus statt wieder bei.
 Ergebnis in /srv/hv/files/.sync/state.json (für bin/status)."""
 import sys
 from pathlib import Path
@@ -23,12 +25,10 @@ conf = hf.read_config()
 stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 if hf.module_disabled():
     try:
-        steps = hf.leave(conf)
+        steps = hf.record_leave(conf)
     except (hf.FilesError, OSError, subprocess.SubprocessError) as e:
         print(f"havora-files sync: Austritt gescheitert: {e}", file=sys.stderr)
         sys.exit(1)
-    hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": True, "joined": False, "left": True,
-                                                "steps": steps})
     print(f"Modul files abgeschaltet, Austritt: {'; '.join(steps) or 'nichts zu tun'}")
     sys.exit(0)
 try:

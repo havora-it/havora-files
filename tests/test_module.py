@@ -614,3 +614,17 @@ def test_status_problems():
     assert out[0].startswith('1 "Dateiserver"') and "Alt" in out[0] and "DNS" in out[0]
     assert out[1].startswith('2 "Dateiserver Vorgängerversionen"') and "nicht sichtbar" in out[1]
     assert out[2].startswith('1 "Dateiserver Scan-Eingang"') and "ohne havora-dms" in out[2]
+
+
+def test_record_leave_writes_state(env):
+    fake = Fake([])
+    steps = hf.record_leave(conf_json(), fake)
+    state = json.loads((hf.STATE_DIR / "state.json").read_text())
+    assert state["left"] and state["ok"] and not state["joined"] and state["steps"] == steps
+    assert fake.has("systemctl", "disable", "--now", "havora-files-sync.timer")
+
+
+def test_disable_hook_in_contract():
+    meta = yaml.safe_load((MODULE / "module.yaml").read_text())
+    assert meta["hooks"] == {"disable": "bin/leave"}
+    assert os.access(MODULE / "bin" / "leave", os.X_OK)

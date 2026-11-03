@@ -1,0 +1,108 @@
+# Dateiserver (Paket havora-files): Samba als Mitgliedsserver im AD von
+# havora-identity (nicht der DC), rootless im Container havora-files-samba
+# des Dienstnutzers hv-files. Eigene interne Adresse (files.address), nur
+# über WireGuard bzw. interne Netzwerkkarten/Netze erreichbar, nie
+# öffentlich. Freigaben je Dataset unter files/shares mit Rechten aus
+# AD-Gruppen, Vorgängerversionen im Explorer aus ZFS-Snapshots
+# (vfs_shadow_copy2), Scan-Freigabe mit lokalem Konto, deren Inhalt in den
+# Eingangsordner von havora-dms wandert.
+name: files
+package: havora-files
+# Zusatzmodul: havora module enable files
+tier: optional
+user: hv-files
+# Container-IDs: winbind vergibt AD-Nutzern und -Gruppen IDs bis 3 099 999
+# (idmap rid bzw. tdb, templates/smb.conf.j2); sie müssen im
+# subuid/subgid-Bereich liegen
+subids: 4194304
+datasets:
+  # Home: smb.conf, krb5.conf, Podman-Speicher (Image wie havora-identity)
+  - name: files
+  # /var/lib/samba des Mitglieds: secrets.tdb (Maschinenkonto), passdb
+  # (lokales Scan-Konto), Cache von winbind; kleine TDB-Zugriffe
+  - name: files/lib
+    properties: {recordsize: 16K}
+  # Eltern der Freigaben: je Freigabe ein Kind-Dataset (legt bin/sync an,
+  # mit Quota). POSIX-ACLs und xattrs im Inode (NT-ACL in user.NTACL)
+  # Vorgängerversionen: regelmäßige Snapshots zentral von havora-host
+  # (havora-snapshot.timer, storage.snapshots; Entscheidung Thorsten
+  # 2026-11-02; ab havora-core 0.40.0 ohnehin Standard, hier ausdrücklich)
+  - name: files/shares
+    properties: {acltype: posix, xattr: sa, dnodesize: auto, "com.sun:auto-snapshot": "true"}
+  # Scan-Eingang: Dateien wandern in den Eingangsordner von havora-dms;
+  # Durchgangsordner ohne Snapshots
+  - name: files/scan
+    properties: {acltype: posix, xattr: sa, "com.sun:auto-snapshot": "false"}
+# identity: AD (Beitritt, Gruppen, DNS), host: Firewall und WireGuard
+requires: [host, identity]
+# Join-Konto (legt bin/sync über havora-samba-exec in OU=Havora-System an,
+# nur mit dem Recht, Computer in OU=Server,OU=Havora-System anzulegen und
+# zurückzusetzen; Entscheidung Thorsten 2026-11-02)
+ad_accounts: [havora-files-join]
+secrets:
+  # Passwort des Join-Kontos havora-files-join
+  - {name: files_join, type: password}
+  # Passwort des lokalen Scan-Kontos (nur auf dem Dateiserver, nicht im AD;
+  # 32 Zeichen ohne Sonderzeichen, für Bedienfelder von Scannern)
+  - {name: files_scan, type: password}
+healthchecks: [havora-files-samba]
+# Adresse, Freigabenamen: was das Schema nicht ausdrücken kann
+checks:
+  - run: bin/check
+    path: files
+# Dienste in havora status: Dateiserver (Beitritt, Adresse, Freigaben),
+# Dateiserver Vorgängerversionen (Snapshots), Dateiserver Scan-Eingang
+status_checks:
+  - run: bin/status
+notices:
+  - when: "config.files.scan.enabled and config.dms is not defined"
+    path: files/scan
+    message: >-
+      Scan-Freigabe ohne havora-dms: Gescannte Dateien bleiben in
+      /srv/hv/files/scan liegen (havora status meldet sie nach 30 Minuten).
+      havora module enable dms richtet das Dokumentenarchiv ein
+files:
+  # Samba (Mitglied) und Kerberos; Änderungen liest smbd per
+  # smbcontrol reload-config (ExecReload im Quadlet), ohne Verbindungen zu
+  # trennen
+  - template: smb.conf.j2
+    dest: "{{ home }}/etc/smb.conf"
+    mode: "0644"
+    owner: hv-files
+    reload: [havora-files-samba.service]
+  - template: krb5.conf.j2
+    dest: "{{ home }}/etc/krb5.conf"
+    mode: "0644"
+    owner: hv-files
+    reload: [havora-files-samba.service]
+    restart: true
+  # Passwort des Scan-Kontos für den Container (EnvironmentFile)
+  - template: scan.env.j2
+    dest: "{{ home }}/scan.env"
+    mode: "0600"
+    owner: hv-files
+    reload: [havora-files-samba.service]
+    restart: true
+  # Einstellungen der Abgleich- und Scan-Dienste (root), ohne
+  # Secrets; ein Neustart des Timers stößt den Abgleich nach 1 min an
+  - template: files.json.j2
+    dest: /etc/havora/files.json
+    reload: [havora-files-address.service, havora-files-sync.timer]
+    restart: true
+  # Beitritt zur Domäne: Join-Konto havora-files-join (Secret files_join),
+  # nur für root, auf dem verschlüsselten Dataset
+  - template: join.env.j2
+    dest: "{{ home }}/join.env"
+    mode: "0600"
+    owner: root
+  # Port 445 auf files.address nur intern (WireGuard, interne Karten/Netze)
+  - template: files.nft.j2
+    dest: /etc/havora/firewall.d/40-files.nft
+    check: [nft, -c, -f, /usr/share/havora-firewall/host.nft]
+    reload: [havora-firewall.service]
+quadlets:
+  - file: havora-files-samba.container
+enable:
+  - havora-files-address.service
+  - havora-files-sync.timer
+  - {unit: havora-files-scan.timer, when: "config.files.scan.enabled"}

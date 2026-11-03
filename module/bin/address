@@ -1,0 +1,20 @@
+#!/usr/bin/python3 -I
+"""files.address auf die Schnittstelle legen (up) bzw. entfernen (down);
+havora-files-address.service, root."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+try:
+    if sys.argv[1:] == ["up"]:
+        print(hf.address_up(hf.read_config()))
+    elif sys.argv[1:] == ["down"]:
+        print(hf.address_down())
+    else:
+        print("Aufruf: address up|down", file=sys.stderr)
+        sys.exit(2)
+except (hf.FilesError, OSError, ValueError) as e:
+    print(f"havora-files address: {e}", file=sys.stderr)
+    sys.exit(1)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Havora Workspace: Scan-Eingang jede Minute prüfen
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=havora-files-scan.service
+
+[Install]
+WantedBy=timers.target

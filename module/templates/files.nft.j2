@@ -1,0 +1,19 @@
+# Erzeugt von havora (havora-files) – nicht von Hand ändern.
+# Dateiserver nur intern: WireGuard und interne Karten bzw. Netze, nie
+# öffentlich (CLAUDE.md). Samba lauscht rootless auf {{ config.files.address }}:20445
+# (pasta), nftables leitet Port 445 dorthin um.
+{% set address = config.files.address -%}
+{% if config.get("access", {}).get("internal_interfaces") -%}
+{% set sources = ["iifname @internal_ifaces"] -%}
+{% else -%}
+{% set sources = ["iifname @internal_ifaces", "ip saddr @internal_v4"] -%}
+{% endif -%}
+add element inet host internal_tcp { 445 }
+
+# insert statt add: vor der Regel von havora-identity, die Port 445 an jeder
+# eigenen Adresse auf den DC umleitet
+{% for source in sources -%}
+insert rule inet host nat_prerouting {{ source }} ip daddr {{ address }} tcp dport 445 dnat ip to {{ address }}:20445
+{% endfor -%}
+# Vom Server selbst (Prüfungen, smbclient)
+insert rule inet host nat_output ip daddr {{ address }} tcp dport 445 dnat ip to {{ address }}:20445

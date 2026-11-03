@@ -1,0 +1,18 @@
+[Unit]
+Description=Havora Workspace: Dateiserver abgleichen (Adresse, Domäne, Freigaben, Rechte)
+After=havora-unlock.service havora-files-address.service
+# Nur mit entsperrten Daten (Home von hv-files, AD)
+ConditionPathIsMountPoint=/srv/hv/files
+ConditionPathExists=/etc/havora/files.json
+# Kein Startlimit: Bis DC und Container stehen (erstes apply, Neustart),
+# scheitert der Abgleich mehrfach; RestartSec bremst ohnehin
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/files/bin/sync
+TimeoutStartSec=900
+# Gescheiterter Lauf (z. B. Container oder DC starten gerade): nach einer
+# Minute noch einmal
+Restart=on-failure
+RestartSec=1min

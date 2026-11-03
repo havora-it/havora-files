@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+"""Prüfung für havora validate und apply (module.yaml: checks): wirksame
+Konfiguration als JSON auf stdin; Adresse intern und eigen, Freigabenamen."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+import json  # noqa: E402
+
+errors = hf.check_config(json.load(sys.stdin))
+for error in errors:
+    print(error)
+sys.exit(1 if errors else 0)

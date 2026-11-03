@@ -1,0 +1,76 @@
+# E2E havora-files (tests/vm/run-e2e.sh): Minimalausstattung (identity,
+# proxy, firewall, crowdsec, vault, antivirus) plus db, mail, dms (Ziel der
+# Scan-Freigabe) und files. ACME über
+# Pebble mit DNS-01 per RFC 2136 gegen Knot (beide auf dem Testserver, aus
+# freehold-proxy/tests/vm/checks.sh), Test-SMTP auf wg0 als Smarthost von
+# Stalwart.
+schema_version: 1
+customer:
+  id: e2e-files
+  name: E2E Dateiserver
+  contact_email: it@example.org
+  legal: {company: E2E Test, representative: Test, street: Weg 1, postal_code: "12345", city: Testheim, email: it@example.org}
+domain: {primary: e2e.example.org}
+dns: {mode: delegated, provider: rfc2136, credentials: "secret:e2e_tsig"}
+server: {provider: generic, ptr: {managed: false}}
+storage:
+  pool: rpool
+  layout: single
+  devices: [/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1]
+  encryption:
+    method: tang-sss
+    tang:
+      servers:
+        # run-e2e.sh setzt den Fingerabdruck des Test-Tang ein
+        - {url: http://10.91.0.20, thp: __TANG_THP__}
+access:
+  wireguard:
+    address: 10.77.0.1/24
+    peers:
+      - name: spille-admin
+        public_key: AxGtOOWDuGo6c8OEQ3Pw9vxF5aXZ8hYlNWDC/VMV2i0=
+        allowed_ips: [10.77.0.10/32]
+  # 10.91.0.0/24: Sandbox (Proxmox-Host, Infra-VM); öffentlich ist der
+  # Netz-Namespace "extern" (192.0.2.0/24, 2001:db8:e2e::/64) auf dem Server,
+  # intern zusätzlich "lan" (172.31.99.0/24)
+  internal_networks: [10.91.0.0/24, 172.31.99.0/24]
+  ssh_authorized_keys:
+    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG92xvKlgB5j5ZyvT0D9pNs+80Hq3RnckhG4P4OYxlWs spike-host
+users:
+  - {username: admin.test, given_name: Admin, surname: Test, admin: true}
+modules: {optional: [dms, files]}
+backup: {zsync: {enabled: false}}
+crowdsec:
+  allowlist: [192.0.2.200]
+# Test-SMTP (smtp-sink.py) auf wg0 des Servers: Smarthost von Stalwart; alle
+# Module senden über Stalwart (Konto havora-smtp-<modul>)
+smtp:
+  host: 10.77.0.1
+  port: 1025
+  encryption: none
+  username: havora
+  password: secret:smtp_password
+  senders: {identity: "Anmeldung <sso@e2e.example.org>"}
+antivirus: {enabled: true}
+mail:
+  log_level: info
+  # DNS-Vergleich gegen den Test-DNS (Knot, autoritativ)
+  dns_check: {resolvers: ["127.0.1.53:53"]}
+# Dokumentenarchiv mit Standardwerten: Gruppen havora-dms-users und
+# havora-dms-admins, OCR deu+eng, Belegpostfach belege@ (havora-mail)
+dms: {}
+# Dateiserver auf zweiter Adresse im WireGuard-Netz (wg0 übersteht den
+# Neustart, das Test-Netz lan nicht); Freigabe Projekte mit Quota, Scan
+files:
+  address: 10.77.0.2
+  shares:
+    - {name: Projekte, group: Projekte, quota: 1G, description: E2E-Freigabe}
+  scan: {enabled: true}
+proxy:
+  acme:
+    ca: custom
+    url: https://127.0.0.1:14000/dir
+    resolvers: ["127.0.1.53:53"]
+    rfc2136: {server: "127.0.1.53:53", key_name: havora}
+    ca_root: |
+__PEBBLE_TLS__

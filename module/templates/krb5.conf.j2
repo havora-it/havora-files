@@ -1,0 +1,7 @@
+# Von havora verwaltet (havora-files) – nicht von Hand ändern.
+# KDC per DNS (SRV-Einträge des DC); im Container /etc/krb5.conf
+[libdefaults]
+	default_realm = {{ config.identity.realm | upper }}
+	dns_lookup_realm = false
+	dns_lookup_kdc = true
+	rdns = false

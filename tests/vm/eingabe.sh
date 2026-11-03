@@ -48,8 +48,18 @@ for b in ${BUILD-dms}; do
 	rb=origin/main
 	[ "$b" = dms ] && rb=origin/dms
 	eval "rb=\${$r:-$rb}"
-	build "$b" "$(export_ref "$ws/freehold-$b" "$rb")"
-	echo "freehold-$b $(git -C "$ws/freehold-$b" rev-parse --short "$rb") (Paket gebaut)" >>"$out/staende.txt"
+	src=$(export_ref "$ws/freehold-$b" "$rb")
+	note=
+	# Nur Testaufbau, bis freehold-dms valkey in requires nennt (seit
+	# havora-core 0.33.0 eigenes Modul): sonst startet Paperless im ersten
+	# apply vor Valkey und scheitert (E2E havora-files Lauf 5–7)
+	if [ "$b" = dms ] && [ "${DMS_VALKEY_WORKAROUND:-1}" = 1 ] &&
+		grep -q '^requires: \[host, identity, proxy, db\]$' "$src/module/module.yaml"; then
+		sed -i 's/^requires: \[host, identity, proxy, db\]$/requires: [host, identity, proxy, db, valkey]/' "$src/module/module.yaml"
+		note=", Testaufbau: requires valkey ergänzt"
+	fi
+	build "$b" "$src"
+	echo "freehold-$b $(git -C "$ws/freehold-$b" rev-parse --short "$rb") (Paket gebaut$note)" >>"$out/staende.txt"
 done
 build files "$repo"
 echo "freehold-files $(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo Arbeitsstand) (Paket gebaut)" >>"$out/staende.txt"

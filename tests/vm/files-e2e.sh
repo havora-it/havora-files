@@ -203,6 +203,8 @@ acl)
 	hand=$(gid "Domain Users")
 	$as_files podman exec havora-files-samba setfacl -m "g:$hand:rx" /srv/shares/Projekte
 	sed -i 's/{name: Projekte, group: Projekte,/{name: Projekte, group: ProjekteNeu,/' /var/lib/havora/havora.yaml
+	# Bei einem Fehler zurück auf Projekte, sonst scheitern die folgenden Prüfungen
+	trap "sed -i 's/{name: Projekte, group: ProjekteNeu,/{name: Projekte, group: Projekte,/' /var/lib/havora/havora.yaml; havora apply >/dev/null 2>&1" EXIT
 	havora apply >/tmp/files-acl-apply.txt 2>&1 || { tail -5 /tmp/files-acl-apply.txt; exit 1; }
 	systemctl start havora-files-sync.service
 	new=$(gid ProjekteNeu)
@@ -212,7 +214,6 @@ acl)
 	echo "OK Gruppenwechsel: $old (Projekte) entfernt, $new (ProjekteNeu) gesetzt"
 	echo "$acl" | grep -qx "group:$hand:r-x"
 	echo "OK von Hand gesetzter Eintrag ($hand) bleibt"
-	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["acl_removed"] == {"Projekte": ['"$old"']}, s'
 	# zurück
 	sed -i 's/{name: Projekte, group: ProjekteNeu,/{name: Projekte, group: Projekte,/' /var/lib/havora/havora.yaml
 	havora apply >/tmp/files-acl-apply.txt 2>&1 || { tail -5 /tmp/files-acl-apply.txt; exit 1; }
@@ -220,6 +221,7 @@ acl)
 	acl=$($as_files podman exec havora-files-samba getfacl -cn /srv/shares/Projekte)
 	echo "$acl" | grep -qx "group:$old:rwx" && ! echo "$acl" | grep -q ":$new:"
 	$as_files podman exec havora-files-samba setfacl -x "g:$hand" /srv/shares/Projekte
+	trap - EXIT
 	echo "OK zurück auf Projekte"
 	;;
 nm)

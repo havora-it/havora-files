@@ -4,8 +4,9 @@ After=havora-unlock.service havora-files-address.service
 # Nur mit entsperrten Daten (Home von hv-files, AD)
 ConditionPathIsMountPoint=/srv/hv/files
 ConditionPathExists=/etc/havora/files.json
-StartLimitIntervalSec=1h
-StartLimitBurst=10
+# Kein Startlimit: Bis DC und Container stehen (erstes apply, Neustart),
+# scheitert der Abgleich mehrfach; RestartSec bremst ohnehin
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

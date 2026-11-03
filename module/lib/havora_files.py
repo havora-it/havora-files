@@ -564,6 +564,22 @@ def share_acl(share, admin_group, previous=(), runner=run):
     return [[gid, perm] for gid, perm in sorted(wanted.items())], stale
 
 
+def shares_root_acl(gids, previous=(), runner=run):
+    """Durchgang (--x) für alle Freigabe-Gruppen auf /srv/shares: Der
+    Mountpunkt gehört hv-files mit 0750 (havora apply), ohne das kämen
+    AD-Nutzer nicht bis zur Freigabe (chdir: Permission denied, E2E). Nur
+    benannte Einträge, die Rechte-Bits (Maske r-x) bleiben, apply sieht keine
+    Änderung. Nicht mehr gebrauchte eigene Einträge werden entfernt."""
+    wanted = sorted(set(gids))
+    for gid in sorted({int(g) for g in previous} - set(wanted)):
+        podman_exec(["setfacl", "-x", f"g:{gid}", "/srv/shares"], runner)
+    if wanted:
+        done = podman_exec(["setfacl", "-m", ",".join(f"g:{gid}:x" for gid in wanted), "/srv/shares"], runner)
+        if done.returncode != 0:
+            raise FilesError(f"ACL für /srv/shares: {done.stderr.strip()[-200:]}")
+    return wanted
+
+
 def snapshots_visible(conf, runner=run):
     """Sieht Samba den neuesten Snapshot (.zfs/snapshot im Container)? None
     ohne Freigabe bzw. Snapshot."""
@@ -648,6 +664,8 @@ def sync(conf, runner=run, owner=None, password=None):
                                                     runner)
         if removed:
             report["acl_removed"][share["name"]] = removed
+    gids = [gid for entries in current.values() for gid, _ in entries]
+    current["/srv/shares"] = shares_root_acl(gids, previous.get("/srv/shares", ()), runner)
     write_json(acl_path, current, mode=0o600)
     report["snapshots_visible"] = snapshots_visible(conf, runner)
     return report

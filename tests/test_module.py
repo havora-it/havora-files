@@ -480,6 +480,9 @@ def test_sync_first_run_joins(env):
     assert report["dns"] is True and report["snapshots_visible"] is None
     saved = json.loads((env / ".sync" / "acl.json").read_text())
     assert saved["Projekte"] == [[100512, "rwx"], [101106, "rwx"], [101107, "rx"]]
+    # Durchgang auf dem Mountpunkt der Freigaben für alle Gruppen
+    assert fake.has("setfacl", "-m", "g:100512:x,g:101105:x,g:101106:x,g:101107:x", "/srv/shares")
+    assert saved["/srv/shares"] == [100512, 101105, 101106, 101107]
 
 
 def test_sync_acl_removes_own_stale_entries(env):
@@ -510,7 +513,7 @@ def test_sync_acl_removes_own_stale_entries(env):
     assert removed == [[*removed[0][:-3], "-x", "g:101999,d:g:101999", "/srv/shares/Projekte"]]
     assert report["acl_removed"] == {"Projekte": [101999]}
     saved = json.loads((env / ".sync" / "acl.json").read_text())
-    assert set(saved) == {"Buchhaltung", "Projekte"}
+    assert set(saved) == {"Buchhaltung", "Projekte", "/srv/shares"}
 
 
 def test_module_disabled(tmp_path, monkeypatch):

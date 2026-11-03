@@ -26,7 +26,7 @@ datasets:
   # mit Quota). POSIX-ACLs und xattrs im Inode (NT-ACL in user.NTACL)
   # Vorgängerversionen: regelmäßige Snapshots zentral von havora-host
   # (havora-snapshot.timer, storage.snapshots; Entscheidung Thorsten
-  # 2026-11-02; ab havora-core 0.37.0 ohnehin Standard, hier ausdrücklich)
+  # 2026-11-02; ab havora-core 0.40.0 ohnehin Standard, hier ausdrücklich)
   - name: files/shares
     properties: {acltype: posix, xattr: sa, dnodesize: auto, "com.sun:auto-snapshot": "true"}
   # Scan-Eingang: Dateien wandern in den Eingangsordner von havora-dms;

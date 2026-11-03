@@ -10,7 +10,7 @@ havora-files (0.1.0) unstable; urgency=medium
     havora-files-join (OU Havora-System, ad_accounts) nur mit dem Recht,
     Computer in OU=Server,OU=Havora-System anzulegen und zurückzusetzen,
     statt Domänen-Administrator; Snapshots zentral von havora-host
-    (havora-core 0.37.0, alle Datasets unter <pool>/hv)
+    (havora-core 0.40.0, alle Datasets unter <pool>/hv)
     statt eigenem Timer; files.address dauerhaft im NetworkManager-Profil
     (nmcli) mit ARP-Prüfung vorher, auf wg0 per ip; ACL-Abgleich entfernt
     selbst gesetzte, nicht mehr geltende Einträge (acl.json); Austritt

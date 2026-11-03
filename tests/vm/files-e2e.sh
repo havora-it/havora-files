@@ -96,7 +96,7 @@ rights)
 	;;
 snapshots)
 	# Vorgängerversion: Snapshot, Datei ändern, alte Fassung über @GMT-Pfad
-	# Zentral von havora-host (havora-core >= 0.32.0)
+	# Zentral von havora-host (havora-core >= 0.37.0)
 	systemctl is-enabled havora-snapshot.timer | grep -qx enabled
 	zfs get -H -o value com.sun:auto-snapshot rpool/hv/files/shares/Projekte | grep -qx true
 	systemctl start havora-snapshot.service
@@ -105,12 +105,24 @@ snapshots)
 	zfs list -H -t snapshot -o name -d 1 rpool/hv/dms | grep -q '@zfs-auto-snap_frequent-'
 	! zfs list -H -t snapshot -o name -d 1 rpool/hv/files/scan | grep -q zfs-auto-snap_
 	echo "OK auch andere Datasets (dms), files/scan ausgenommen"
-	snap=$(zfs list -H -t snapshot -o name -s creation -d 1 rpool/hv/files/shares | grep '@zfs-auto-snap_hourly-' | tail -1)
+	# Version 1 schreiben, auf den nächsten regelmäßigen Snapshot warten
+	# (frequent alle 5 min), dann Version 2
+	echo "Version 1" >/tmp/files-e2e.txt
+	smb_lan e2e-fritz Projekte -c 'put /tmp/files-e2e.txt bericht.txt' >/dev/null
+	t=$(date +%s)
+	snap=
+	for _ in $(seq 48); do
+		sleep 10
+		systemctl start havora-snapshot.service
+		snap=$(zfs list -H -p -t snapshot -o name,creation -s creation -d 1 rpool/hv/files/shares/Projekte |
+			awk -v t="$t" '$2 > t && $1 ~ /@zfs-auto-snap_/ { n = $1 } END { print n }')
+		[ -n "$snap" ] && break
+	done
 	test -n "$snap"
-	echo "OK Snapshot ${snap#*@}"
+	echo "OK Snapshot ${snap#*@} nach $(($(date +%s) - t)) s"
 	echo "Version 2" >/tmp/files-e2e.txt
 	smb_lan e2e-fritz Projekte -c 'put /tmp/files-e2e.txt bericht.txt' >/dev/null
-	stamp=${snap##*hourly-}
+	stamp=$(echo "${snap#*@}" | sed -E 's/^zfs-auto-snap_[a-z]+-//')
 	gmt="@GMT-${stamp:0:4}.${stamp:5:2}.${stamp:8:2}-${stamp:11:2}.${stamp:13:2}.00"
 	rm -f /tmp/files-e2e-alt.txt
 	smb_lan e2e-fritz Projekte -c "get $gmt/bericht.txt /tmp/files-e2e-alt.txt" >/dev/null

@@ -285,9 +285,9 @@ nm)
 	echo "OK Abbruch: $(tail -1 /tmp/files-e2e-dad.txt)"
 	;;
 disable)
-	# module disable files: Austritt beim nächsten Abgleich
+	# module disable files: Austritt im Hook (hooks.disable, havora-core >= 0.41.0)
 	havora module disable files >/tmp/files-disable.txt 2>&1 || { tail -5 /tmp/files-disable.txt; exit 1; }
-	systemctl start havora-files-sync.service
+	grep -q 'Hook files: bin/leave' /tmp/files-disable.txt
 	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s.get("left"), s; print("OK", "; ".join(s["steps"]))'
 	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit !($2 % 4 >= 2) }'
 	echo "OK Computerkonto FILES\$ deaktiviert, nicht gelöscht"

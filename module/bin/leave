@@ -1,0 +1,28 @@
+#!/usr/bin/python3 -I
+"""Hook beim Abschalten (module.yaml: hooks.disable, havora-core >= 0.41.0,
+root): havora apply ruft ihn nach havora module disable files vor allem
+anderen auf. Erst Abgleich und Scan anhalten (ein laufender Abgleich träte
+sonst wieder bei), dann Austritt (hf.leave): Computerkonto im AD
+deaktivieren, Adresse entfernen, eigene Timer und die Adress-Unit
+abschalten. Idempotent; Exit-Code ungleich 0 bricht apply ab, das nächste
+versucht es erneut."""
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+hf.run(["systemctl", "stop", "havora-files-sync.timer", "havora-files-scan.timer",
+        "havora-files-sync.service", "havora-files-scan.service"])
+if not Path(hf.CONFIG).exists():
+    # Nie eingerichtet: nichts beigetreten, nur die Units abschalten
+    hf.run(["systemctl", "disable", "--now", *hf.UNITS])
+    print("Austritt: nichts zu tun (nie eingerichtet)")
+    sys.exit(0)
+try:
+    steps = hf.record_leave(hf.read_config())
+except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError) as e:
+    print(f"havora-files leave: Austritt gescheitert: {e}", file=sys.stderr)
+    sys.exit(1)
+print(f"Austritt: {'; '.join(steps) or 'nichts zu tun'}")

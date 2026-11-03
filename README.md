@@ -64,12 +64,15 @@ bleibt; `havora status` nennt es, bis es von Hand gelöscht ist
 - **Ältere Scanner:** Mindestens SMB2 mit Signing, SMB1 nie (Entscheidung
   Thorsten 2026-11-02). Geräte, die nur SMB1 können, schicken per „Scan to
   Mail“ an das Belegpostfach von havora-dms (`belege@<domain>`).
-- **Abschalten:** `havora module disable files` entfernt den Container;
-  der nächste Abgleich (Timer, spätestens 15 min, sofort mit
-  `systemctl start havora-files-sync.service`) erkennt das (Quadlet weg und
-  `files` nicht in `modules.optional`) und tritt aus: Computerkonto im AD
-  deaktiviert (bleibt erhalten), Adresse aus dem NM-Profil bzw. von `wg0`
-  entfernt, eigene Timer abgeschaltet. Daten, Datasets und Join-Konto
+- **Abschalten:** `havora module disable files` ruft im `apply` zuerst den
+  Hook `bin/leave` (`hooks.disable`, havora-core ≥ 0.41.0): Abgleich und
+  Scan anhalten, dann Austritt: Computerkonto im AD deaktiviert (bleibt
+  erhalten), Adresse aus dem NM-Profil bzw. von `wg0` entfernt, eigene
+  Timer und die Adress-Unit abgeschaltet. Danach entfernt `apply` den
+  Container. Scheitert der Austritt, bricht `apply` ab und versucht es beim
+  nächsten Lauf erneut. Startet jemand den Abgleich danach von Hand, tritt
+  er ebenfalls aus statt wieder bei (Quadlet weg und `files` nicht in
+  `modules.optional`). Daten, Datasets und Join-Konto
   bleiben. `havora module enable files` tritt wieder bei (setzt das
   Konto zurück und aktiviert es).
 - **Abgleich sofort:** `systemctl start havora-files-sync.service`;

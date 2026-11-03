@@ -644,6 +644,14 @@ def leave(conf, runner=run):
     return steps
 
 
+def record_leave(conf, runner=run):
+    """Austritt und Ergebnis in state.json (für bin/status); Fehler wirft weiter."""
+    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    steps = leave(conf, runner)
+    write_json(STATE_DIR / "state.json", {"time": stamp, "ok": True, "joined": False, "left": True, "steps": steps})
+    return steps
+
+
 def sync(conf, runner=run, owner=None, password=None):
     report = {"address": address_up(conf, runner), "groups_created": [], "shares_created": [],
               "orphans": [], "joined": False, "dns": None, "snapshots_visible": None, "acl_removed": {}}

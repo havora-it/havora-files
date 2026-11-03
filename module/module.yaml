@@ -102,6 +102,11 @@ files:
     reload: [havora-firewall.service]
 quadlets:
   - file: havora-files-samba.container
+# Beim Abschalten (havora module disable files) vor allem anderen: Abgleich
+# anhalten, aus der Domäne austreten (Computerkonto deaktiviert, bleibt),
+# Adresse entfernen, eigene Units abschalten (havora-core >= 0.41.0)
+hooks:
+  disable: bin/leave
 enable:
   - havora-files-address.service
   - havora-files-sync.timer

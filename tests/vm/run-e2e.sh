@@ -100,7 +100,9 @@ if [ -z "${SKIP_SETUP:-}" ]; then
 	check "Pakete aus havora-testing und gebaute ($debs)" \
 		sut_long "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -qq -y $packages /root/e2e/*.deb"
 	sut "dpkg-query -W 'havora-*' 'crowdsec*' 'bashclub-*' podman" | sed 's/^/       Stand: /'
-	check "Test-Images havora-proxy/caddy (caddy-l4), havora-turn/coturn" sut "sh /root/e2e/turn-images.sh override"
+	# Kein turn-images.sh override: dessen Test-Caddy (caddy-l4) kennt rate_limit
+	# aktueller havora-proxy nicht und braucht Ausnahmen in policy.json; der
+	# Dateiserver braucht kein TURN, Caddy kommt signiert aus der Registry
 	check "Test-Images havora-db/valkey, havora-dms/* (${IMAGES:-veröffentlicht})" sut "sh /root/e2e/dms-images.sh ${IMAGES:-}"
 	[ "$failed" -eq 0 ] || { echo "== Abbruch: Aufbau gescheitert ($failed Fehler)"; exit 1; }
 fi

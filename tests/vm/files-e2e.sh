@@ -10,7 +10,8 @@ addr=10.77.0.2
 realm=$(python3 -c 'import json; print(json.load(open("/etc/havora/files.json"))["realm"])')
 pwfile=/root/files-e2e-pw
 as_files="runuser -u hv-files -- env XDG_RUNTIME_DIR=/run/user/$(id -u hv-files) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u hv-files)/bus"
-domain=$($as_files podman exec havora-files-samba testparm -s --parameter-name=workgroup 2>/dev/null)
+# Ohne Container (module disable) leer, Prüfungen wie enable laufen trotzdem
+domain=$($as_files podman exec havora-files-samba testparm -s --parameter-name=workgroup 2>/dev/null || true)
 as_dms="runuser -u hv-dms -- env XDG_RUNTIME_DIR=/run/user/$(id -u hv-dms) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u hv-dms)/bus"
 
 pw() { cat "$pwfile"; }

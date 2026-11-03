@@ -30,7 +30,7 @@ infra=10.91.0.20
 domain=e2e.example.org
 havora_apt=${HAVORA_APT:-http://192.168.221.6:8080/pulp/content/havora/testing}
 apt_proxy=${APT_PROXY:-http://10.91.0.20:3142}
-packages="havora-host havora-firewall havora-crowdsec havora-identity havora-proxy havora-vault havora-antivirus havora-db havora-mail havora-dms havora-files"
+packages="havora-host havora-firewall havora-crowdsec havora-identity havora-proxy havora-vault havora-antivirus havora-db havora-valkey havora-mail havora-dms havora-files"
 failed=0
 out=/tmp/e2e-files-$vmid
 : >"$out-messung.txt"

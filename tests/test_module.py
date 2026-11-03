@@ -375,6 +375,13 @@ def test_address_networkmanager(tmp_path, monkeypatch):
     assert change.has("modify", "+ipv4.addresses", "192.168.10.21/32")
 
 
+def test_address_remove_profile_gone(tmp_path, monkeypatch):
+    # NM-Profil gelöscht: Entfernen scheitert nicht
+    fake = Fake([(["nmcli", "-g"], 10, "Error: unknown connection")])
+    hf.address_remove({"address": "192.168.10.20", "interface": "eth1", "method": "nm", "uuid": "weg"}, fake)
+    assert not fake.has("modify")
+
+
 def test_address_taken_in_lan(tmp_path, monkeypatch):
     monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
     monkeypatch.setattr(hf, "SYSFS_NET", tmp_path / "keins")

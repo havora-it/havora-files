@@ -231,7 +231,12 @@ def tunnel(iface):
 def address_remove(state, runner=run):
     """Früher gesetzte Adresse entfernen: aus dem NM-Profil bzw. per ip."""
     if state.get("method") == "nm":
-        if state["address"] + "/32" in nm_addresses(state["uuid"], runner):
+        try:
+            present = nm_addresses(state["uuid"], runner)
+        except FilesError:
+            # Profil gibt es nicht mehr: nichts zu entfernen
+            return
+        if state["address"] + "/32" in present:
             nm_set(state["uuid"], state["interface"], "-", state["address"], runner)
     elif state.get("address") in local_addresses(runner):
         runner(["ip", "addr", "del", f"{state['address']}/32", "dev", state["interface"]])

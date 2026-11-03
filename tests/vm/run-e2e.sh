@@ -145,7 +145,7 @@ check "Alle Container healthy (≤ 15 min)" reboot_healthy "$t0"
 sut "bash /root/e2e/checks.sh netze >/dev/null 2>&1; bash /root/e2e/checks.sh smtp >/dev/null 2>&1"
 check "apply -n nach Neustart leer" idempotent
 check "Adresse nach Neustart, Beitritt gültig" fe join
-check "Vorgängerversion nach Neustart" sh -c "ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh rights >/dev/null && bash /root/e2e/files-e2e.sh snapshots'"
+check "Rechte und Vorgängerversion nach Neustart" fe after-reboot
 check "Scan nach Neustart" fe scan Scanneustart
 check "Nur intern nach Neustart" fe network
 check "Status nach Neustart" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status' >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status'"

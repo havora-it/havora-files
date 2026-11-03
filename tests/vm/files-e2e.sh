@@ -199,6 +199,18 @@ network)
 	ip netns exec lan timeout 3 bash -c "</dev/tcp/172.31.99.1/445"
 	echo "OK DC weiter auf 172.31.99.1:445"
 	;;
+after-reboot)
+	# Nach dem Neustart: Rechte (winbind braucht nach dem Start etwas), dann
+	# Vorgängerversion
+	ok=
+	for _ in $(seq 12); do
+		if bash "$0" rights >/tmp/files-e2e-rights.txt 2>&1; then ok=1; break; fi
+		sleep 10
+	done
+	grep -v ' container \|pam_unix\|scope' /tmp/files-e2e-rights.txt | tail -8
+	[ -n "$ok" ]
+	bash "$0" snapshots
+	;;
 image)
 	# Image aus /root/e2e/samba-image.tar für hv-files laden, Container neu
 	install -m 0644 /root/e2e/samba-image.tar /tmp/samba-image.tar
@@ -262,6 +274,7 @@ nm)
 	! nmcli -g ipv4.addresses connection show havora-e2e-dummy | grep -q '172.31.98.2'
 	echo "OK Entfernen nimmt sie aus dem Profil"
 	nmcli connection delete havora-e2e-dummy >/dev/null
+	rm -f "$HAVORA_FILES_ADDRESS_STATE"
 	run "assert hf.address_free('172.31.99.7', 'hv-lan') is False; assert hf.address_free('172.31.99.8', 'hv-lan') is True"
 	echo "OK ARP: 172.31.99.7 (Client in lan) vergeben, 172.31.99.8 frei"
 	if run "import json; hf.address_up(json.loads('{\"address\": \"172.31.99.7\", \"interface\": \"hv-lan\", \"wireguard\": \"10.77.0.1/24\"}'))" 2>/tmp/files-e2e-dad.txt; then

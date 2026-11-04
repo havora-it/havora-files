@@ -32,6 +32,17 @@ jobs:
           git -c http.extraHeader="Authorization: Basic $auth" clone -q --depth 1 \
             https://code.bashclub.org/freehold-office/freehold-ci.git /tmp/freehold-ci
           python3 /tmp/freehold-ci/lint/quadlet-lint.py --dryrun module/quadlet
+      - name: Modulvertrag (havora module lint, freehold-ci)
+        env:
+          # Lesezugriff auf freehold-ci und freehold-core (havora-core aus
+          # main); Org-Secret wie beim Quadlet-Lint
+          TOKEN: ${{ secrets.FREEHOLD_CI_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::error::Org-Secret FREEHOLD_CI_TOKEN fehlt"; exit 1; fi
+          auth=$(printf 'ci:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" clone -q --depth 1 -b main \
+            https://code.bashclub.org/freehold-office/freehold-ci.git /tmp/freehold-ci-modlint
+          sh /tmp/freehold-ci-modlint/lint/module-lint.sh module/module.yaml
       # Push auf main: Pakete nach havora-testing (bashclub-Pulp, Übergang
       # bis apt.havora-it.de) mit der Composite-Action publish aus
       # freehold-ci. Das Repo ist privat, deshalb Clone mit Token statt

@@ -52,7 +52,7 @@ jobs:
         run: |
           if [ -z "$TOKEN" ]; then echo "::error::Org-Secret FREEHOLD_CI_TOKEN fehlt"; exit 1; fi
           auth=$(printf 'ci:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraHeader="Authorization: Basic $auth" clone -q --depth 1 -b publish-once \
+          git -c http.extraHeader="Authorization: Basic $auth" clone -q --depth 1 -b main \
             https://code.bashclub.org/freehold-office/freehold-ci.git /tmp/freehold-ci-version
           sh /tmp/freehold-ci-version/lint/version-bump.sh "${{ github.base_ref }}"
       # Push auf main: Pakete nach havora-testing (bashclub-Pulp, Übergang

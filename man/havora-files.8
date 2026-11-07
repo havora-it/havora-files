@@ -1,0 +1,134 @@
+.TH HAVORA-FILES 8 "2026-11-07" "havora-files 0.3.0" "Havora Workspace"
+.SH NAME
+havora-files \- Freigaben des Dateiservers (Samba-Mitgliedsserver) auf Havora-Servern
+.SH SYNOPSIS
+.B havora files share list
+.RB [ \-\-json ]
+.br
+.B havora files share add
+.I name
+.RB [ \-\-group
+.IR gruppe ]
+.RB [ \-\-read\-group
+.RI [ gruppe ]]
+.RB [ \-\-drive
+.IR X: " | " \fB\-\-no\-drive\fR ]
+.RB [ \-\-quota
+.IR größe ]
+.RB [ \-\-description
+.IR text ]
+.RB [ \-\-set
+.IR feld = wert ]...
+.RB [ \-\-no\-input ]
+.RB [ \-\-no\-apply ]
+.br
+.B havora files share remove
+.I name
+.RB [ \-y ]
+.RB [ \-\-no\-apply ]
+.SH BESCHREIBUNG
+Das Modul
+.B files
+betreibt Samba als Mitgliedsserver im Verzeichnisdienst von havora\-identity.
+Die Freigaben stehen in der Antwortdatei
+.RI ( /var/lib/havora/havora.yaml ,
+Abschnitt
+.BR files.shares ).
+Die Befehle schreiben nur dort hinein (zeilengenau, Kommentare bleiben),
+prüfen die ganze Datei wie
+.B havora validate
+und rufen danach
+.B havora apply
+auf. Scheitert die Prüfung, bleibt die Datei unverändert.
+.B havora files
+ruft
+.B /usr/sbin/havora\-files
+auf (havora\-core 0.77.0 oder neuer).
+.SH BEFEHLE
+.TP
+.B share list
+Zeigt die Freigaben mit Pfad
+.RI \e\e netbios_name . realm \e name ,
+Gruppe, Lesegruppe, Laufwerk, Quota und Beschreibung;
+.B \-\-json
+gibt die wirksamen Einträge (mit Standardwerten) als JSON aus.
+.TP
+.BI "share add " name
+Legt eine Freigabe an. Im Terminal fragt der Befehl der Reihe nach, jeweils
+mit Vorschlag in [ ] (Eingabetaste übernimmt ihn,
+.B \-
+lässt ein freiwilliges Feld leer):
+Gruppe mit Lese\- und Schreibrecht (Vorschlag
+.RI „Freigabe " name "“),"
+optional eine Gruppe nur mit Leserecht (ohne Vorschlag; üblich
+.RI „Freigabe " name " (lesen)“),"
+Laufwerksbuchstabe (Vorschlag: nächster freier ab Z: abwärts über alle
+Freigaben, nie A bis C; leer: kein Netzlaufwerk), Quota (Standard
+.BR none )
+und Beschreibung. Optionen belegen Felder vor, ohne zu fragen;
+.B \-\-read\-group
+ohne Wert nimmt
+.RI „Freigabe " name " (lesen)“."
+Ohne Terminal bzw. mit
+.B \-\-no\-input
+gelten die Vorschläge (Gruppe, Laufwerk);
+.B \-\-no\-drive
+legt kein Netzlaufwerk an.
+.B \-\-set
+.IR feld = wert
+(group, read_group, drive, quota, description) wirkt wie die Optionen.
+Fehlende AD\-Gruppen legt der Abgleich
+.RB ( havora\-files\-sync )
+leer an; Mitglieder trägt der Admin ein (z.\~B.
+.BR "samba-tool group addmembers" ).
+.TP
+.BI "share remove " name
+Entfernt die Freigabe aus der Antwortdatei (Rückfrage, ohne Terminal nur mit
+.BR \-y ).
+Sie ist danach nicht mehr erreichbar, ihr Netzlaufwerk verschwindet. Dataset
+und Daten bleiben;
+.B havora status
+nennt das Dataset, bis es von Hand gelöscht ist
+.RB ( "zfs destroy \-r" " <pool>/hv/files/shares/<name>)."
+.SH NETZLAUFWERKE
+Für jede Freigabe mit Laufwerk schreibt
+.B havora apply
+.IR /etc/havora/gpo.d/files\-drives.json .
+havora\-identity (0.36.0 oder neuer) legt daraus die GPO
+„Havora Netzlaufwerke“ an: je Freigabe eine Laufwerkszuordnung
+.RI \e\e netbios_name . realm \e name
+(voller DNS\-Name wie im AD\-DNS und im Kerberos\-SPN des Mitgliedsservers)
+mit Zielgruppenadressierung auf Gruppe und Lesegruppe. Fehlt eine Gruppe
+noch, überspringt havora\-identity dieses Laufwerk, bis der Abgleich sie
+angelegt hat (er stößt den GPO\-Abgleich dann sofort an). Hat keine Freigabe
+mehr ein Laufwerk bzw. ist das Modul abgeschaltet, löscht havora\-files die
+Datei, und havora\-identity entfernt die GPO. Prüfen:
+.BR "/usr/share/havora/modules/identity/scripts/gpo list" .
+.SH MODUL EINSCHALTEN
+.B havora module enable files
+fragt im Terminal
+.B files.address
+(Vorschlag: nächste freie Adresse über der des Servers im lokalen Netz bzw.
+WireGuard\-Netz, per ARP bzw. Ping geprüft) und, solange
+.B files.shares
+fehlt, die Freigaben als Namen mit Kommas (leer: keine), danach je Freigabe
+Gruppe und Laufwerk mit Vorschlag.
+.SH DATEIEN
+.TP
+.I /var/lib/havora/havora.yaml
+Antwortdatei (files.shares)
+.TP
+.I /etc/havora/gpo.d/files\-drives.json
+Netzlaufwerke für havora\-identity
+.TP
+.I /srv/hv/files/.sync/state.json
+Ergebnis des letzten Abgleichs
+.SH BEISPIELE
+.nf
+havora files share add Buchhaltung
+havora files share add Projekte \-\-read\-group \-\-drive P: \-\-quota 500G \-\-no\-input
+havora files share list
+havora files share remove Projekte
+.fi
+.SH SIEHE AUCH
+.BR havora (8)

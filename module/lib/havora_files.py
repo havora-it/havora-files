@@ -54,6 +54,13 @@ JOIN_ACES = [
     "(OA;CIIO;WP;20119867-1d04-4ab7-9371-cfc3d5df0afd;" + COMPUTER_CLASS + ";{sid})",
 ]
 RESERVED_SHARES = {"scan", "homes", "global", "printers", "ipc$", "print$"}
+# Netzlaufwerke per GPO von havora-identity (>= 0.36.0, Pfad-Unit auf gpo.d);
+# Datei aus templates/files-drives.json.j2, solange eine Freigabe ein
+# Laufwerk hat
+GPO_FILE = Path(os.environ.get("HAVORA_FILES_GPO_FILE", "/etc/havora/gpo.d/files-drives.json"))
+GPO_UNIT = "havora-identity-gpo.service"
+# Laufwerksbuchstaben für Vorschläge: ab Z: abwärts, A–C nie
+DRIVE_LETTERS = "ZYXWVUTSRQPONMLKJIHGFED"
 # Snapshot-Namen wie zfs-auto-snapshot (shadow:snapprefix/format in smb.conf);
 # anlegen und aufräumen: havora-core (havora snapshot auto, storage.snapshots)
 SNAP_NAME = re.compile(r"^zfs-auto-snap_(?P<label>frequent|hourly|daily|weekly|monthly)-"
@@ -135,7 +142,7 @@ def check_config(config):
             net = ipaddress.ip_network(allowed, strict=False)
             if address.version == net.version and address in net:
                 errors.append(f"address {address} gehört zum WireGuard-Peer {peer.get('name', '?')} ({allowed})")
-    seen = set()
+    seen, drives = set(), {}
     for share in files.get("shares", []):
         name = share["name"].lower()
         if name in RESERVED_SHARES:
@@ -143,7 +150,143 @@ def check_config(config):
         if name in seen:
             errors.append(f"shares: {share['name']!r} doppelt (Groß-/Kleinschreibung zählt nicht)")
         seen.add(name)
+        if share.get("drive"):
+            if share["drive"] in drives:
+                errors.append(f"shares: Laufwerk {share['drive']} doppelt ({drives[share['drive']]}, "
+                              f"{share['name']})")
+            drives.setdefault(share["drive"], share["name"])
     return errors
+
+
+# --- Vorschläge (bin/suggest, module.yaml: suggest; ADR 0036) -----------------
+
+def share_group(name, read=False):
+    """Standardgruppe einer Freigabe (Entscheidung Thorsten 2026-11-07)."""
+    return f"Freigabe {name} (lesen)" if read else f"Freigabe {name}"
+
+
+def suggest_drive(shares, index):
+    """Nächster freier Laufwerksbuchstabe ab Z: abwärts über alle Freigaben
+    außer der an index; None, wenn alle belegt sind."""
+    used = {s.get("drive") for i, s in enumerate(shares) if i != index}
+    return next((f"{c}:" for c in DRIVE_LETTERS if f"{c}:" not in used), None)
+
+
+def local_interfaces(runner=run):
+    """[(ip_interface, Schnittstelle)] aller IPv4-Adressen des Servers."""
+    result = runner(["ip", "-j", "-4", "addr", "show"], check=True)
+    found = []
+    for link in json.loads(result.stdout or "[]"):
+        for info in link.get("addr_info", []):
+            found.append((ipaddress.ip_interface(f"{info['local']}/{info.get('prefixlen', 32)}"),
+                          link["ifname"]))
+    return found
+
+
+def neighbours(iface, runner=run):
+    """Adressen, die der Server an iface kennt (ARP-Tabelle, ohne FAILED)."""
+    try:
+        result = runner(["ip", "-j", "-4", "neigh", "show", "dev", iface])
+    except FileNotFoundError:
+        return set()
+    if result.returncode != 0:
+        return set()
+    return {n["dst"] for n in json.loads(result.stdout or "[]")
+            if not set(n.get("state") or []) & {"FAILED", "INCOMPLETE"}}
+
+
+def probe_free(address, iface, wireguard, runner=run):
+    """True, wenn niemand antwortet: auf Karten per ARP (arping -D), im
+    WireGuard-Netz per Ping. Geht die Prüfung nicht (kein root, Programm
+    fehlt), gilt die Adresse als frei: nur ein Vorschlag, apply prüft per
+    ARP erneut."""
+    if wireguard:
+        command = ["ping", "-n", "-q", "-c", "1", "-W", "1", address]
+    else:
+        command = ["arping", "-D", "-q", "-c", "1", "-w", "1", "-I", iface, address]
+    try:
+        result = runner(command, timeout=5)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return True
+    if wireguard:
+        return result.returncode != 0
+    return result.returncode != 1
+
+
+def suggest_address(config, runner=run, probes=5):
+    """Vorschlag für files.address: nächste freie Adresse über der des
+    Servers im passenden Netz. Passend ist das Netz der Schnittstelle
+    files.interface, sonst das lokale Netz einer Karte, das in
+    access.internal_networks liegt (Selfhosting im LAN), sonst das
+    WireGuard-Netz. Übersprungen werden eigene Adressen, Adressen der
+    WireGuard-Peers und bekannte Nachbarn (ARP-Tabelle); höchstens probes
+    Kandidaten werden per ARP bzw. Ping geprüft. None: kein Vorschlag."""
+    access = config.get("access") or {}
+    files = config.get("files") or {}
+    wg = ipaddress.ip_interface(access["wireguard"]["address"])
+    internal = [ipaddress.ip_network(n) for n in access.get("internal_networks", [])]
+    try:
+        local = local_interfaces(runner)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        local = []
+    own = {ifc.ip for ifc, _ in local} | {wg.ip}
+    server, iface, wireguard = wg, "wg0", True
+    wanted = files.get("interface")
+    for ifc, name in local:
+        if ifc.ip.is_loopback or ifc.network.prefixlen >= 31:
+            continue
+        lan = not tunnel(name) and any(ifc.ip in n for n in internal)
+        if (wanted and name == wanted and ifc.ip not in wg.network) or (not wanted and lan):
+            server, iface, wireguard = ifc, name, False
+            break
+    peers = []
+    for peer in access["wireguard"].get("peers", []):
+        peers += [ipaddress.ip_network(a, strict=False) for a in peer.get("allowed_ips", [])]
+    known = set() if wireguard else neighbours(iface, runner)
+    net = server.network
+    candidate = server.ip + 1
+    while candidate < net.broadcast_address and probes > 0:
+        if (candidate not in own and str(candidate) not in known
+                and not any(candidate.version == p.version and candidate in p for p in peers)):
+            probes -= 1
+            if probe_free(str(candidate), iface, wireguard, runner):
+                return str(candidate)
+        candidate += 1
+    return None
+
+
+def suggest(config, field, runner=run):
+    """Vorschlag für HAVORA_FIELD (files/address, files/shares/<i>/group,
+    files/shares/<i>/drive) oder None."""
+    parts = field.split("/")
+    if parts == ["files", "address"]:
+        return suggest_address(config, runner)
+    if len(parts) == 4 and parts[:2] == ["files", "shares"] and parts[2].isdigit():
+        shares = (config.get("files") or {}).get("shares") or []
+        index = int(parts[2])
+        if parts[3] == "group" and index < len(shares) and shares[index].get("name"):
+            return share_group(shares[index]["name"])
+        if parts[3] == "drive":
+            return suggest_drive(shares, index)
+    return None
+
+
+# --- Netzlaufwerke (GPO von havora-identity) -----------------------------------
+
+def drive_shares(conf):
+    """Freigaben mit Laufwerk (files.json bzw. Antwortdatei)."""
+    return [s for s in conf.get("shares") or [] if s.get("drive")]
+
+
+def gpo_cleanup(conf, path=None):
+    """Keine Freigabe mehr mit Laufwerk: Definition löschen (havora-identity
+    entfernt dann die GPO). apply schreibt sie nur, solange es Laufwerke
+    gibt (module.yaml: when) und entfernt sie selbst nicht. True: gelöscht."""
+    path = Path(path or GPO_FILE)
+    if drive_shares(conf) or not path.exists():
+        return False
+    path.unlink()
+    return True
 
 
 def local_addresses(runner=run):
@@ -623,7 +766,8 @@ def leave(conf, runner=run):
     """Austritt nach module disable files: Computerkonto im AD deaktivieren
     (bleibt erhalten, ein späterer Beitritt setzt es zurück und aktiviert
     es), Marker entfernen, Adresse entfernen (NM-Profil bzw. ip), eigene
-    Timer und die Adress-Unit abschalten. Daten, Datasets und Join-Konto
+    Timer und die Adress-Unit abschalten, Netzlaufwerke (GPO-Definition)
+    entfernen. Daten, Datasets und Join-Konto
     bleiben. Rückgabe: Liste der Schritte."""
     steps = []
     # samba-tool user show findet keine Computerkonten; disable mit Filter schon
@@ -641,6 +785,10 @@ def leave(conf, runner=run):
         steps.append(f"Adresse {previous['address']} entfernt")
     runner(["systemctl", "disable", "--now", *UNITS])
     steps.append("Timer abgeschaltet")
+    if GPO_FILE.exists():
+        # havora-identity entfernt die GPO „Havora Netzlaufwerke“
+        GPO_FILE.unlink()
+        steps.append("Netzlaufwerke (GPO) entfernt")
     return steps
 
 
@@ -662,6 +810,12 @@ def sync(conf, runner=run, owner=None, password=None):
         if ensure_group(name, runner):
             report["groups_created"].append(name)
     report["shares_created"], report["orphans"] = ensure_datasets(conf, runner, owner)
+    report["gpo_removed"] = gpo_cleanup(conf)
+    if report["groups_created"] and drive_shares(conf):
+        # Laufwerke mit eben angelegten Gruppen hat der GPO-Abgleich von
+        # havora-identity übersprungen: gleich nachholen statt in 15 min
+        runner(["systemctl", "start", "--no-block", GPO_UNIT])
+        report["gpo_sync"] = True
     if unit_state(runner) != "active":
         raise FilesError(f"{UNIT} nicht aktiv (systemctl --user -M {USER}@ status {UNIT})")
     if not is_joined(runner):

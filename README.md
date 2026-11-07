@@ -7,7 +7,10 @@ ZFS-Snapshots und einer Scan-Freigabe für das Dokumentenarchiv
 (`havora-dms`).
 
 ```sh
-havora module enable files      # Abschnitt files in der Antwortdatei nötig (address)
+havora module enable files                 # fragt Adresse und Freigaben (Vorschläge in [ ])
+havora files share add Buchhaltung         # Gruppe, Lesegruppe, Laufwerk, Quota, Beschreibung
+havora files share list
+havora files share remove Buchhaltung      # Daten bleiben
 ```
 
 ## Überblick
@@ -21,6 +24,7 @@ havora module enable files      # Abschnitt files in der Antwortdatei nötig (ad
 | Freigaben | je Freigabe ein Dataset `<pool>/hv/files/shares/<name>` mit Quota (legt der Abgleich an), `acltype=posix`, `xattr=sa`; NT-ACLs in `user.NTACL` (rootless wie der DC). Rechte: Gruppe rwx, `read_group` r-x, `admin_group` (Standard `Domain Admins`) rwx – als POSIX-ACL mit Vorgaben auf der Wurzel. Was havora gesetzt hat, steht in `/srv/hv/files/.sync/acl.json` (0600); nicht mehr geltende eigene Einträge (Gruppenwechsel) entfernt der Abgleich, im Explorer bzw. von Hand gesetzte Rechte bleiben (Entscheidung Thorsten 2026-11-02). Fehlende AD-Gruppen legt der Abgleich leer an. Nur SMB3 mit Verschlüsselung |
 | Vorgängerversionen | Snapshots **zentral von havora-host** (havora-core ≥ 0.40.0: `havora-snapshot.timer` alle 5 min, Aufbewahrung aus `storage.snapshots`, Standard 48 × 5 min, 96 × stündlich, 14 × täglich, 8 × wöchentlich, 12 × monatlich, je Dataset abweichend `storage.snapshots.datasets.files/shares`; Entscheidungen Thorsten 2026-11-02). Das Modul setzt `com.sun:auto-snapshot=true` auf `files/shares` nur ausdrücklich, `files/scan` ist ausgenommen. Namen `zfs-auto-snap_<art>-JJJJ-MM-TT-hhmm` (UTC, wie zfs-auto-snapshot und bashclub zmb-member). Samba zeigt sie über `vfs_shadow_copy2` (`shadow:snapdir = .zfs/snapshot`) im Explorer unter „Vorgängerversionen“ |
 | Scan-Eingang | Freigabe `\\<netbios_name>\scan` (unsichtbar) nur für das **lokale** Konto `<netbios_name>\scan` (nicht im AD, Passwort im Secret `files_scan`, 32 Zeichen ohne Sonderzeichen). Erlaubt SMB2 ohne Verschlüsselung, aber immer mit Signing (`files.scan.min_protocol`), **SMB1 nie**. `havora-files-scan.timer` holt jede Minute fertige Dateien (1 min unverändert) ab und legt sie in den Eingangsordner von havora-dms (`/srv/hv/dms/consume`, erst als `._havora-scan-*`, dann umbenannt) |
+| Netzlaufwerke | je Freigabe mit `drive` eine Laufwerkszuordnung `\\<netbios_name>.<realm>\<name>` (voller DNS-Name wie im AD-DNS und im Kerberos-SPN `HOST/<netbios_name>.<realm>`, das der Beitritt setzt; auch für Geräte außer Haus über WireGuard ohne DNS-Suffix) in der GPO „Havora Netzlaufwerke“ von havora-identity (≥ 0.36.0, Zielgruppen `group` und `read_group`): `apply` schreibt `/etc/havora/gpo.d/files-drives.json`, solange eine Freigabe ein Laufwerk hat; ohne Laufwerke löscht der Abgleich die Datei, beim Abschalten `bin/leave`, havora-identity entfernt dann die GPO. Legt der Abgleich Gruppen an, startet er `havora-identity-gpo.service` gleich (sonst überspringt der GPO-Abgleich Laufwerke mit fehlender Gruppe bis zum nächsten Lauf). Windows-Clients ungeprüft |
 | Status | `havora status`: „Dateiserver“ (Container, Adresse, Beitritt, DNS, verwaiste Freigaben), „Dateiserver Vorgängerversionen“ (Alter des neuesten Snapshots, sichtbar im Container), „Dateiserver Scan-Eingang“ (Dateien älter als 30 min) |
 
 ## Antwortdatei
@@ -32,8 +36,8 @@ files:
   # interface: eth1             # sonst wg0 bzw. die Karte des Netzes
   # netbios_name: FILES         # \\FILES, files.<realm>; nach dem Beitritt nicht ändern
   # admin_group: Domain Admins
-  shares:
-    - {name: Buchhaltung, group: GG Buchhaltung, quota: 200G}
+  shares:                       # pflegt havora files share add|list|remove
+    - {name: Buchhaltung, group: GG Buchhaltung, quota: 200G, drive: "Z:"}
     - {name: Projekte, group: Projekte, read_group: Praktikanten, description: Laufende Projekte}
   scan: {enabled: true}         # min_protocol: SMB2_10 | SMB3_00 | SMB3_11
 storage:
@@ -44,12 +48,78 @@ storage:
 oder in `access.internal_networks`, nicht die WireGuard-Adresse des Servers,
 keine Netz-/Broadcast-Adresse, nicht in den `allowed_ips` eines
 WireGuard-Peers, Freigabenamen nicht reserviert (`scan`, `homes` …) und
-eindeutig. Ob die Adresse im LAN frei ist, prüft `havora-files-address`
+eindeutig, Laufwerksbuchstaben eindeutig. Ob die Adresse im LAN frei ist, prüft `havora-files-address`
 per ARP vor dem Setzen.
 
 Eine aus `shares` entfernte Freigabe ist nicht mehr erreichbar, ihr Dataset
 bleibt; `havora status` nennt es, bis es von Hand gelöscht ist
 (`zfs destroy -r <pool>/hv/files/shares/<name>`).
+
+## Freigaben per Befehl (ADR 0036)
+
+`havora files …` ruft `/usr/sbin/havora-files` auf (havora-core ≥ 0.77.0,
+`man havora-files`). Die Befehle schreiben nur `files.shares` in der
+Antwortdatei (zeilengenau, Kommentare bleiben, Bibliothek
+`havora.module_api`), prüfen die ganze Datei wie `havora validate` und
+rufen `havora apply`; bei Fehlern bleibt die Datei unverändert.
+
+- `share add NAME`: fragt im Terminal Gruppe (Vorschlag „Freigabe NAME“),
+  optional Lesegruppe (kein Vorschlag, nur auf Wunsch; üblich „Freigabe
+  NAME (lesen)“, `--read-group` ohne Wert setzt diesen Namen), Laufwerk
+  (Vorschlag: nächster freier Buchstabe ab Z: abwärts über alle Freigaben,
+  nie A–C; `-` bzw. `--no-drive`: kein Netzlaufwerk), Quota, Beschreibung.
+  Optionen `--group`, `--drive`, `--quota`, `--description` bzw.
+  `--set feld=wert` belegen vor; ohne Terminal bzw. mit `--no-input` gelten
+  die Vorschläge.
+- `share list [--json]`: Freigaben mit Pfad, Gruppen, Laufwerk, Quota.
+- `share remove NAME [-y]`: Eintrag weg, Freigabe und Netzlaufwerk
+  verschwinden, Dataset und Daten bleiben.
+
+`havora module enable files` fragt im Terminal zuerst `files.address`
+(Vorschlag aus `bin/suggest`: nächste freie Adresse über der des Servers im
+lokalen Netz einer Karte in `access.internal_networks`, sonst im
+WireGuard-Netz; eigene Adressen, Peers und bekannte Nachbarn übersprungen,
+Kandidaten per ARP bzw. Ping geprüft), dann die Freigaben als Namensliste
+mit Kommas (leer: keine) und je Freigabe Gruppe und Laufwerk mit Vorschlag
+(`x-havora-ask` im Schema, havora-core ≥ 0.78.0). `files.netbios_name` ist
+`readOnly`: `havora module config files` fragt ihn nicht ab.
+
+Beispiel (Eingaben nach dem Doppelpunkt, leer = Vorschlag):
+
+```text
+# havora module enable files
+files.address: Zweite interne IPv4-Adresse nur für den Dateiserver (…).
+  Format: IPv4-Adresse
+files.address [10.77.0.2]:
+files.shares: Freigaben, je eine als eigenes Dataset <pool>/hv/files/shares/<name>. Pflege mit havora files share add|list|remove.
+  Einträge mit ihrem Feld name, durch Kommas getrennt; leer = keine; freiwillig, - lässt es leer
+files.shares: Daten, Buchhaltung
+files.shares: Eintrag Daten
+files.shares.0.group [Freigabe Daten]:
+files.shares.0.drive [Z:]:
+files.shares: Eintrag Buchhaltung
+files.shares.1.group [Freigabe Buchhaltung]: Freigabe Buha
+files.shares.1.drive [Y:]:
+Eingetragen in /var/lib/havora/havora.yaml: files.address=10.77.0.2, files.shares=Daten, Buchhaltung
+
+# havora files share add Projekte
+files.shares.2.group [Freigabe Projekte]:
+files.shares.2.read_group: Freigabe Projekte (lesen)
+files.shares.2.drive [X:]:
+files.shares.2.quota [none]: 500G
+files.shares.2.description: Laufende Projekte
+Geändert: /var/lib/havora/havora.yaml
+…
+Freigabe \\files.ad.muster.de\Projekte als Laufwerk X: für die Mitglieder von „Freigabe Projekte“ bzw. „Freigabe Projekte (lesen)“; fehlende Gruppen legt der Abgleich leer an (…)
+
+# havora files share list
+Freigabe     Pfad                              Gruppe             Lesegruppe                 Laufwerk  Quota  Beschreibung
+Daten        \\files.ad.muster.de\Daten        Freigabe Daten     -                          Z:        none
+Buchhaltung  \\files.ad.muster.de\Buchhaltung  Freigabe Buha      -                          Y:        none
+Projekte     \\files.ad.muster.de\Projekte     Freigabe Projekte  Freigabe Projekte (lesen)  X:        500G   Laufende Projekte
+```
+
+(Vor jeder Frage steht die gekürzte Beschreibung des Felds aus dem Schema.)
 
 ## Bedienung
 
@@ -85,6 +155,10 @@ bleibt; `havora status` nennt es, bis es von Hand gelöscht ist
   Adresse mit NM/ARP, Join-Konto, ACL-Abgleich, Austritt, Scan-Übergabe,
   Abgleich mit Attrappen, Status),
   Paketbau, lintian, Installationstest.
+- `tests/test_command.py`: `havora files share …` und `module enable files`
+  mit der echten Bibliothek `havora.module_api`; nur mit einem Checkout von
+  freehold-core (≥ 0.78.0): `HAVORA_CORE_LIB=<checkout> python3 -m pytest tests`
+  (sonst übersprungen, die CI darf freehold-core nicht lesen).
 - `tests/vm/`: E2E auf pvebuild (Beitritt, Gruppenrechte, @GMT-Pfad,
   Scan → Paperless, nur intern, Neustart). Eingabe lokal:
   `sh tests/vm/eingabe.sh <arbeitsbereich> <ziel>`, dann auf pvebuild

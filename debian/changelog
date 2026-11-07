@@ -1,3 +1,28 @@
+havora-files (0.3.0) unstable; urgency=medium
+
+  * Freigaben per Befehl (ADR 0036, Entscheidungen Thorsten 2026-11-07):
+    havora files share add NAME (fragt Gruppe, optional Lesegruppe,
+    Laufwerk, Quota, Beschreibung; Optionen und --set belegen vor),
+    share list, share remove NAME (Daten bleiben). Die Befehle schreiben
+    nur files.shares in der Antwortdatei (havora.module_api), prüfen und
+    wenden an. /usr/sbin/havora-files mit man-Seite.
+  * Neues Feld files.shares[].drive: Netzlaufwerk (D: bis Z:, eindeutig).
+    templates/files-drives.json.j2 schreibt /etc/havora/gpo.d/
+    files-drives.json, daraus legt havora-identity (>= 0.36.0) die GPO
+    „Havora Netzlaufwerke“ an: \\<netbios_name>.<realm>\<name> (voller
+    DNS-Name wie im AD-DNS und im SPN, Entscheidung 2026-11-07) für group
+    und read_group. Ohne Laufwerke bzw. beim Abschalten löscht havora-files die
+    Datei. Legt der Abgleich Gruppen an, stößt er den GPO-Abgleich an.
+  * Vorschläge (suggest, bin/suggest): files.address = nächste freie
+    Adresse über der des Servers im lokalen Netz bzw. WireGuard-Netz (ARP
+    bzw. Ping), Gruppe „Freigabe <Name>“, Laufwerk = nächster freier
+    Buchstabe ab Z:. Lesegruppe nur auf Wunsch (kein Vorschlag).
+  * module enable files fragt im Terminal die Freigaben als Namensliste und
+    je Freigabe Gruppe und Laufwerk (x-havora-ask, havora-core >= 0.78.0).
+  * files.netbios_name readOnly: module config fragt ihn nicht ab.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 07 Nov 2026 15:30:00 +0100
+
 havora-files (0.2.0) unstable; urgency=medium
 
   * Austritt aus der Domäne beim Abschalten über den Hook bin/leave

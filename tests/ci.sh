@@ -27,12 +27,18 @@ DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-files_*.deb >/dev/null
 for f in module.yaml schema.json quadlet/havora-files-samba.container lib/havora_files.py \
 	templates/smb.conf.j2 templates/krb5.conf.j2 templates/scan.env.j2 templates/join.env.j2 \
-	templates/files.json.j2 templates/files.nft.j2; do
+	templates/files.json.j2 templates/files.nft.j2 templates/files-drives.json.j2; do
 	test -f "/usr/share/havora/modules/files/$f"
 done
-for f in bin/address bin/check bin/leave bin/scan bin/status bin/sync lib/entrypoint; do
+for f in bin/address bin/check bin/leave bin/scan bin/status bin/suggest bin/sync lib/entrypoint; do
 	test -x "/usr/share/havora/modules/files/$f"
 done
+test -x /usr/sbin/havora-files
+test -f /usr/share/man/man8/havora-files.8.gz
+/usr/sbin/havora-files --help >/dev/null
+# bin/suggest: Laufwerk ohne Systemzugriff
+test "$(echo '{"files": {"shares": [{"name": "A", "drive": "Z:"}, {"name": "B"}]}}' |
+	HAVORA_FIELD=files/shares/1/drive /usr/share/havora/modules/files/bin/suggest)" = "Y:"
 for u in havora-files-address.service havora-files-sync.service havora-files-sync.timer \
 	havora-files-scan.service havora-files-scan.timer; do
 	test -f "/usr/lib/systemd/system/$u"

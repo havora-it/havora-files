@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+"""Vorschläge für Felder (module.yaml: suggest, havora-core >= 0.77.0,
+ADR 0036): wirksame Konfiguration als JSON auf stdin, Feld in HAVORA_FIELD
+(files/address, files/shares/<i>/group, files/shares/<i>/drive). Erste
+Zeile der Ausgabe ist der Vorschlag; Exit-Code 1: keiner. Verändert
+nichts (nur ip, ARP- bzw. Ping-Prüfung)."""
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_files as hf  # noqa: E402
+
+try:
+    value = hf.suggest(json.load(sys.stdin), os.environ.get("HAVORA_FIELD", ""))
+except (KeyError, ValueError, TypeError, OSError) as e:
+    print(f"kein Vorschlag: {e}", file=sys.stderr)
+    sys.exit(1)
+if not value:
+    sys.exit(1)
+print(value)

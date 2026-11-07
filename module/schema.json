@@ -31,7 +31,8 @@
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9-]{0,14}$",
           "default": "FILES",
-          "description": "Name des Servers im AD (Computerkonto, DNS-Name <name>.<realm>, \\\\<name> im Explorer); nach dem Beitritt nicht mehr ändern"
+          "description": "Name des Servers im AD (Computerkonto, DNS-Name <name>.<realm>, \\\\<name> im Explorer); nach dem Beitritt nicht mehr ändern (havora module config fragt ihn nicht ab, --set geht)",
+          "readOnly": true
         },
         "admin_group": {
           "allOf": [{"$ref": "#/$defs/files_ad_group"}],
@@ -41,7 +42,9 @@
         "shares": {
           "type": "array",
           "default": [],
-          "description": "Freigaben, je eine als eigenes Dataset <pool>/hv/files/shares/<name>. Eine entfernte Freigabe ist nicht mehr erreichbar, ihre Daten bleiben (havora status nennt sie)",
+          "description": "Freigaben, je eine als eigenes Dataset <pool>/hv/files/shares/<name>. Pflege mit havora files share add|list|remove. Eine entfernte Freigabe ist nicht mehr erreichbar, ihre Daten bleiben (havora status nennt sie)",
+          "x-havora-setup": "ask",
+          "x-havora-ask": {"key": "name", "fields": ["group", "drive"]},
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -54,11 +57,16 @@
               },
               "group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
-                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder); fehlt sie, legt der Abgleich sie leer an. Beim Wechsel entfernt der Abgleich die Rechte der alten Gruppe, die er selbst gesetzt hat"
+                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder), Standard „Freigabe <Name>“; fehlt sie, legt der Abgleich sie leer an. Beim Wechsel entfernt der Abgleich die Rechte der alten Gruppe, die er selbst gesetzt hat"
               },
               "read_group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
-                "description": "optional: AD-Gruppe nur mit Leserecht"
+                "description": "optional: AD-Gruppe nur mit Leserecht, üblich „Freigabe <Name> (lesen)“; fehlt sie, legt der Abgleich sie leer an"
+              },
+              "drive": {
+                "type": "string",
+                "pattern": "^[D-Z]:$",
+                "description": "Netzlaufwerk für Windows-Clients in der Domäne, etwa Z: (Vorschlag: nächster freier Buchstabe ab Z: abwärts). havora-identity verteilt es per GPO „Havora Netzlaufwerke“ an die Mitglieder von group und read_group. Leer: kein Netzlaufwerk"
               },
               "quota": {
                 "type": "string",

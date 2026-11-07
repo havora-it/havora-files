@@ -26,14 +26,14 @@ stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds
 if hf.module_disabled():
     try:
         steps = hf.record_leave(conf)
-    except (hf.FilesError, OSError, subprocess.SubprocessError) as e:
+    except (hf.FilesError, OSError, subprocess.SubprocessError, hf.safefs.SafeFsError) as e:
         print(f"havora-files sync: Austritt gescheitert: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"Modul files abgeschaltet, Austritt: {'; '.join(steps) or 'nichts zu tun'}")
     sys.exit(0)
 try:
     report = hf.sync(conf)
-except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError) as e:
+except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError, hf.safefs.SafeFsError) as e:
     previous = hf.read_json(hf.STATE_DIR / "state.json") or {}
     hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": False, "error": str(e),
                                                 "joined": previous.get("joined", False)})

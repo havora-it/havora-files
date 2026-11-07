@@ -13,7 +13,7 @@ if not conf["scan"]["enabled"] or not conf["scan"]["target"]:
     sys.exit(0)
 try:
     moved = hf.scan_move(hf.HOME / "scan", conf["scan"]["target"])
-except OSError as e:
+except (OSError, hf.safefs.SafeFsError) as e:
     hf.write_json(hf.STATE_DIR / "scan.json", {"error": str(e)})
     print(f"havora-files scan: {e}", file=sys.stderr)
     sys.exit(1)

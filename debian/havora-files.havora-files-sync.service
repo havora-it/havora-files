@@ -16,3 +16,6 @@ TimeoutStartSec=900
 # Minute noch einmal
 Restart=on-failure
 RestartSec=1min
+# Zustand (bis 0.3.1 teils unter /srv/hv/files/.sync)
+StateDirectory=havora-files
+StateDirectoryMode=0700

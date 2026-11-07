@@ -41,7 +41,7 @@ join)
 		journalctl _UID="$(id -u hv-files)" -n 25 --no-pager -o cat | grep -v '^$'
 		exit 1
 	}
-	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
+	python3 -c 'import json; s=json.load(open("/var/lib/havora-files/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
 	samba-tool computer show FILES | grep -q '^dn: CN=FILES,OU=Server,OU=Havora-System,'
 	echo "OK Computerkonto FILES\$ in OU=Server,OU=Havora-System"
 	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
@@ -366,7 +366,7 @@ disable)
 	# module disable files: Austritt im Hook (hooks.disable, havora-core >= 0.41.0)
 	havora module disable files >/tmp/files-disable.txt 2>&1 || { tail -5 /tmp/files-disable.txt; exit 1; }
 	grep -q 'Hook files: bin/leave' /tmp/files-disable.txt
-	python3 -c 'import json; s=json.load(open("/srv/hv/files/.sync/state.json")); assert s.get("left"), s; print("OK", "; ".join(s["steps"]))'
+	python3 -c 'import json; s=json.load(open("/var/lib/havora-files/state.json")); assert s.get("left"), s; print("OK", "; ".join(s["steps"]))'
 	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit !($2 % 4 >= 2) }'
 	echo "OK Computerkonto FILES\$ deaktiviert, nicht gelöscht"
 	! ip -4 -o addr | grep -q "inet $addr/"
@@ -384,7 +384,7 @@ enable)
 		{ tail -5 /tmp/files-enable.txt; exit 1; }
 	for _ in $(seq 60); do
 		systemctl start havora-files-sync.service 2>/dev/null &&
-			python3 -c 'import json, sys; s=json.load(open("/srv/hv/files/.sync/state.json")); sys.exit(0 if s.get("ok") and s.get("joined") and not s.get("left") else 1)' && break
+			python3 -c 'import json, sys; s=json.load(open("/var/lib/havora-files/state.json")); sys.exit(0 if s.get("ok") and s.get("joined") and not s.get("left") else 1)' && break
 		sleep 10
 	done
 	$as_files podman exec havora-files-samba net ads testjoin

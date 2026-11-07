@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Scan-Eingang: fertige Dateien (1 min unverändert) aus /srv/hv/files/scan
 in den Eingangsordner von havora-dms; havora-files-scan.timer, root.
-Fehler landen in /srv/hv/files/.sync/scan.json für havora status."""
+Fehler landen in /var/lib/havora-files/scan.json für havora status."""
 import sys
 from pathlib import Path
 

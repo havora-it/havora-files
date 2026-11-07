@@ -12,7 +12,7 @@
 Nach havora module disable files tritt der Hook bin/leave aus (havora-core
 >= 0.41.0). Startet jemand den Abgleich danach von Hand, tritt er
 ebenfalls aus statt wieder bei.
-Ergebnis in /srv/hv/files/.sync/state.json (für bin/status)."""
+Ergebnis in /var/lib/havora-files/state.json (für bin/status)."""
 import sys
 from pathlib import Path
 
@@ -21,6 +21,7 @@ import havora_files as hf  # noqa: E402
 import datetime  # noqa: E402
 import subprocess  # noqa: E402
 
+hf.migrate()
 conf = hf.read_config()
 stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 if hf.module_disabled():

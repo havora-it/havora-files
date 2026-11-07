@@ -2,8 +2,8 @@
 
 Alle Befehle laufen über run(); Tests ersetzen es durch eine Attrappe.
 Einstellungen kommen aus /etc/havora/files.json (templates/files.json.j2,
-ohne Secrets), Zustand liegt unter /srv/hv/files/.sync (lesbar für alle,
-ohne Secrets; join.json und acl.json nur für root).
+ohne Secrets), Zustand liegt unter /var/lib/havora-files (root, 0700; bis
+havora-files 0.3.1 unter /srv/hv/files/.sync, siehe migrate()).
 """
 import datetime
 import hashlib
@@ -27,7 +27,9 @@ from havora import safefs  # noqa: E402
 
 CONFIG = Path(os.environ.get("HAVORA_FILES_CONFIG", "/etc/havora/files.json"))
 HOME = Path(os.environ.get("HAVORA_FILES_HOME", "/srv/hv/files"))
-STATE_DIR = HOME / ".sync"
+# Zustand (root, 0700; StateDirectory der Units); bis 0.3.1 im Home
+STATE_DIR = Path(os.environ.get("HAVORA_FILES_STATE", "/var/lib/havora-files"))
+OLD_STATE = HOME / ".sync"
 # Zustand der Adresse (Methode nm bzw. ip), übersteht Neustarts
 ADDRESS_STATE = Path(os.environ.get("HAVORA_FILES_ADDRESS_STATE", "/var/lib/havora-files/address.json"))
 SAMBA_EXEC = os.environ.get("HAVORA_SAMBA_EXEC", "/usr/sbin/havora-samba-exec")
@@ -107,9 +109,9 @@ def read_config(path=CONFIG):
 
 
 def write_json(path, data, mode=0o644):
-    """Atomar über havora.safefs; das Verzeichnis gehört root (auch .sync im Home von hv-files)."""
+    """Atomar über havora.safefs; das Verzeichnis gehört root (0700)."""
     path = Path(path)
-    safefs.ensure_dir(str(path.parent), 0o755, 0, 0, parents=True)
+    safefs.ensure_dir(str(path.parent), 0o700, 0, 0, parents=True)
     safefs.write_file(str(path), json.dumps(data, indent=2) + "\n", mode, 0, 0)
 
 
@@ -122,6 +124,87 @@ def read_json(path):
         return json.loads(safefs.read_text(str(path)))
     except (OSError, ValueError, safefs.SafeFsError):
         return None
+
+
+# --- Umzug des Zustands aus dem Home (bis havora-files 0.3.1: ~/.sync)
+# Der alte Ort liegt im Home des Dienstnutzers: Er kann dort Einträge durch
+# Symlinks ersetzen oder eigene Dateien unterschieben. Übernommen wird nur ein
+# Verzeichnis, das root gehört und für andere nicht beschreibbar ist, mit
+# ausschließlich regulären Dateien von root (ein harter Link, gültiges JSON);
+# sonst wird alles verworfen und der nächste Abgleich baut den Zustand neu
+# auf. Der alte Ort wird danach in jedem Fall entfernt (per Deskriptor).
+MIGRATE_MAX = 1 << 20
+
+
+def _clear(d, depth=0):
+    """Inhalt eines geöffneten Verzeichnisses entfernen, ohne Symlinks zu folgen."""
+    for name in os.listdir(d.fd):
+        st = os.stat(name, dir_fd=d.fd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode) and depth < 8:
+            with d.opendir(name) as sub:
+                _clear(sub, depth + 1)
+            d.rmdir(name)
+        else:
+            d.unlink(name)
+
+
+def _foreign(d):
+    """Grund, den alten Zustand zu verwerfen, oder None."""
+    st = os.fstat(d.fd)
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        return f"{d.path} gehört nicht root bzw. ist für andere beschreibbar"
+    for name in sorted(os.listdir(d.fd)):
+        st = os.stat(name, dir_fd=d.fd, follow_symlinks=False)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_nlink != 1
+                or st.st_size > MIGRATE_MAX):
+            return f"{d.path / name}: keine reguläre Datei von root"
+    return None
+
+
+def migrate_state(old, place):
+    """Zustand von old (im Home) übernehmen und old entfernen.
+
+    place(name) gibt den neuen Pfad einer Datei zurück (None: nicht
+    übernehmen). Vorhandene Dateien am neuen Ort bleiben. Rückgabe: None
+    (nichts zu tun), "übernommen" oder "verworfen: <Grund>"."""
+    old = str(old)
+    try:
+        d = safefs.opendir(old)
+    except FileNotFoundError:
+        return None
+    except (safefs.SafeFsError, NotADirectoryError) as e:
+        # .sync ist ein Symlink bzw. kein Verzeichnis: nur den Eintrag entfernen
+        safefs.unlink(old, missing_ok=True)
+        return f"verworfen: {e}"
+    with d:
+        reason = _foreign(d)
+        if reason is None:
+            for name in sorted(os.listdir(d.fd)):
+                target = place(name)
+                if target is None or safefs.stat(str(target)) is not None:
+                    continue
+                data = d.read(name)
+                try:
+                    json.loads(data)
+                except ValueError:
+                    continue
+                safefs.write_file(str(target), data, 0o600, 0, 0, parents=True, parent_mode=0o700)
+        _clear(d)
+    safefs.rmdir(old)
+    return "übernommen" if reason is None else f"verworfen: {reason}"
+
+
+def migrate():
+    """Alten Zustand aus ~/.sync übernehmen (erster Lauf von sync bzw. leave
+    nach dem Update); Fehler nur melden."""
+    try:
+        safefs.ensure_dir(str(STATE_DIR), 0o700, 0, 0, parents=True)
+        result = migrate_state(OLD_STATE, lambda name: STATE_DIR / name)
+    except (OSError, safefs.SafeFsError) as e:
+        print(f"havora-files: alter Zustand {OLD_STATE} nicht entfernt: {e}", file=sys.stderr)
+        return
+    if result:
+        print(f"Zustand aus {OLD_STATE} nach {STATE_DIR}: {result}")
 
 
 # --- Adresse -----------------------------------------------------------------

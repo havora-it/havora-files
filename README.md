@@ -146,7 +146,7 @@ Projekte     \\files.ad.muster.de\Projekte     Freigabe Projekte  Freigabe Proje
   bleiben. `havora module enable files` tritt wieder bei (setzt das
   Konto zurück und aktiviert es).
 - **Abgleich sofort:** `systemctl start havora-files-sync.service`;
-  Ergebnis in `/srv/hv/files/.sync/state.json`.
+  Ergebnis in `/var/lib/havora-files/state.json` (Zustand des Dateiservers: root 0700; bis 0.3.1 unter `/srv/hv/files/.sync`, das der erste Abgleich nach dem Update übernimmt – nur Dateien von root ohne Symlinks, sonst Neuabgleich – und entfernt).
 
 ## Tests
 

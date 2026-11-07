@@ -6,3 +6,6 @@ ConditionPathExists=/etc/havora/files.json
 [Service]
 Type=oneshot
 ExecStart=/usr/share/havora/modules/files/bin/scan
+# Zustand (bis 0.3.1 teils unter /srv/hv/files/.sync)
+StateDirectory=havora-files
+StateDirectoryMode=0700

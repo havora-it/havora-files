@@ -354,7 +354,7 @@ PY
 	grep -qix "[[:space:]]*HOST/files.$realm" /tmp/files-spn.txt
 	echo "OK SPN HOST/files.$realm am Computerkonto FILES\$"
 	$as_files podman exec havora-files-samba smbclient "//files.$realm/Daten" --use-kerberos=required \
-		-U "$domain\\e2e-fritz%$(pw)" -c 'ls probe.txt' >/tmp/files-krb.txt 2>&1 || { tail -5 /tmp/files-krb.txt; exit 1; }
+		-U "e2e-fritz@${realm^^}%$(pw)" -c 'ls probe.txt' >/tmp/files-krb.txt 2>&1 || { tail -5 /tmp/files-krb.txt; exit 1; }
 	grep -q probe.txt /tmp/files-krb.txt
 	echo "OK smbclient //files.$realm/Daten mit --use-kerberos=required (kein NTLM)"
 	havora files share remove Archiv -y >/tmp/share-rm.txt 2>&1 || { tail -10 /tmp/share-rm.txt; exit 1; }

@@ -95,6 +95,14 @@ files:
     dest: "{{ home }}/join.env"
     mode: "0600"
     owner: root
+  # Netzlaufwerke per GPO „Havora Netzlaufwerke“ (havora-identity >= 0.36.0
+  # gleicht gpo.d per Pfad-Unit ab): nur solange eine Freigabe ein Laufwerk
+  # hat; danach löscht bin/sync die Datei (bzw. bin/leave beim Abschalten),
+  # havora-identity entfernt dann die GPO
+  - template: files-drives.json.j2
+    dest: /etc/havora/gpo.d/files-drives.json
+    mode: "0644"
+    when: "config.files.shares | selectattr('drive', 'defined') | list | length > 0"
   # Port 445 auf files.address nur intern (WireGuard, interne Karten/Netze)
   - template: files.nft.j2
     dest: /etc/havora/firewall.d/40-files.nft
@@ -102,6 +110,15 @@ files:
     reload: [havora-firewall.service]
 quadlets:
   - file: havora-files-samba.container
+# Vorschläge beim Abfragen (module enable/config, havora files share add;
+# havora-core >= 0.77.0, ADR 0036): freie Adresse über der des Servers,
+# Gruppe „Freigabe <Name>“, nächster freier Laufwerksbuchstabe ab Z:.
+# read_group bewusst ohne Vorschlag: nur auf Wunsch (ohne Terminal gälte ein
+# Vorschlag wie ein Standard)
+suggest:
+  - {path: files/address, run: bin/suggest}
+  - {path: files/shares/*/group, run: bin/suggest}
+  - {path: files/shares/*/drive, run: bin/suggest}
 # Beim Abschalten (havora module disable files) vor allem anderen: Abgleich
 # anhalten, aus der Domäne austreten (Computerkonto deaktiviert, bleibt),
 # Adresse entfernen, eigene Units abschalten (havora-core >= 0.41.0)

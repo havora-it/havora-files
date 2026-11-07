@@ -256,6 +256,9 @@ def test_quadlet():
     ("10.77.0.2", [{"name": "Scan", "group": "x"}], ["reserviert"]),
     ("10.77.0.2", [{"name": "a", "group": "x"}, {"name": "A", "group": "y"}], ["doppelt"]),
     ("10.77.0.10", [], ["WireGuard-Peer laptop"]),
+    ("10.77.0.2", [{"name": "a", "group": "x", "drive": "Z:"}, {"name": "b", "group": "y", "drive": "Z:"}],
+     ["Laufwerk Z: doppelt"]),
+    ("10.77.0.2", [{"name": "a", "group": "x", "drive": "Z:"}, {"name": "b", "group": "y", "drive": "Y:"}], []),
 ])
 def test_check_config(address, shares, expected):
     cfg = config({"address": address, "shares": shares})
@@ -400,6 +403,9 @@ def test_scan_move(tmp_path):
     src, dst = tmp_path / "scan", tmp_path / "consume"
     (src / "job1").mkdir(parents=True)
     dst.mkdir()
+    # Zeit relativ zu jetzt: das Leeren von job1 setzt dessen mtime auf die
+    # echte Uhrzeit (mit festem T0 schlug der Test ab dessen Datum fehl)
+    T0 = int(__import__("time").time())
     old, fresh = T0 - 120, T0 - 10
     for path, t in ((src / "a.pdf", old), (src / "job1" / "b.pdf", old), (src / "c.pdf", fresh),
                     (src / ".tmp-scan", old)):
@@ -412,8 +418,11 @@ def test_scan_move(tmp_path):
     assert (dst / "a-1.pdf").read_bytes() == b"%PDF" and (dst / "a.pdf").read_bytes() == b"alt"
     assert oct((dst / "b.pdf").stat().st_mode & 0o777) == "0o640"
     assert not list(dst.glob("._havora*"))
-    assert (src / "c.pdf").exists() and not (src / "job1").exists()
+    # job1 eben geleert: erst beim nächsten Lauf nach der Wartezeit entfernt
+    assert (src / "c.pdf").exists() and (src / "job1").is_dir()
     assert hf.scan_waiting(src, T0) == (1, 10)
+    assert hf.scan_move(src, dst, T0 + hf.SCAN_SETTLE + 5) == ["c.pdf"]
+    assert not (src / "job1").exists()
 
 
 # --- Abgleich -----------------------------------------------------------------
@@ -429,6 +438,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
     monkeypatch.setattr(hf, "user_env", lambda: ["XDG_RUNTIME_DIR=/run/user/999"])
     monkeypatch.setenv("HAVORA_FILES_UNIT_STATE", "active")
+    monkeypatch.setattr(hf, "GPO_FILE", tmp_path / "gpo.d" / "files-drives.json")
     return home
 
 
@@ -628,3 +638,182 @@ def test_disable_hook_in_contract():
     meta = yaml.safe_load((MODULE / "module.yaml").read_text())
     assert meta["hooks"] == {"disable": "bin/leave"}
     assert os.access(MODULE / "bin" / "leave", os.X_OK)
+
+
+# --- Netzlaufwerke, Vorschläge (ADR 0036) ---------------------------------------
+
+DRIVES = {"address": "10.77.0.2",
+          "shares": [{"name": "Daten", "group": "Freigabe Daten", "read_group": "Freigabe Daten (lesen)",
+                      "drive": "Z:"},
+                     {"name": "Projekte", "group": "Freigabe Projekte", "drive": "P:"},
+                     {"name": "Archiv", "group": "Freigabe Archiv"}]}
+
+
+def when(expression, cfg):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    return env.from_string("{{ " + expression + " }}").render(config=cfg) == "True"
+
+
+def test_schema_drive_and_list_question():
+    validator = jsonschema.Draft202012Validator(dict(SCHEMA["properties"]["files"], **{"$defs": SCHEMA["$defs"]}))
+    validator.validate(DRIVES)
+    for bad in ("C:", "Z", "z:", "AA:", "Z:\\"):
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate({"address": "10.77.0.2", "shares": [{"name": "a", "group": "x", "drive": bad}]})
+    files = SCHEMA["properties"]["files"]["properties"]
+    assert files["netbios_name"]["readOnly"] is True
+    shares = files["shares"]
+    assert shares["x-havora-setup"] == "ask"
+    assert shares["x-havora-ask"] == {"key": "name", "fields": ["group", "drive"]}
+    # Reihenfolge der Abfrage in share add: Gruppe, Lesegruppe, Laufwerk, Quota, Beschreibung
+    assert list(shares["items"]["properties"]) == ["name", "group", "read_group", "drive", "quota", "description"]
+    assert "default" not in shares["items"]["properties"]["read_group"]
+
+
+def test_suggest_contract():
+    entries = {e["path"]: e["run"] for e in META["suggest"]}
+    assert entries == {"files/address": "bin/suggest", "files/shares/*/group": "bin/suggest",
+                       "files/shares/*/drive": "bin/suggest"}
+    assert os.access(MODULE / "bin" / "suggest", os.X_OK)
+    # Lesegruppe nur auf Wunsch: kein Vorschlag (gälte ohne Terminal wie ein Standard)
+    assert "files/shares/*/read_group" not in entries
+
+
+def test_gpo_drives_template():
+    entry = next(f for f in META["files"] if f["template"] == "files-drives.json.j2")
+    assert entry["dest"] == "/etc/havora/gpo.d/files-drives.json" and "reload" not in entry
+    cfg = config(DRIVES)
+    assert when(entry["when"], cfg)
+    assert not when(entry["when"], config(SHARES))
+    assert not when(entry["when"], config({"address": "10.77.0.2"}))
+    data = json.loads(render("files-drives.json.j2", cfg))
+    assert data == {
+        "name": "Havora Netzlaufwerke", "module": "files",
+        "description": "Netzlaufwerke der Dateifreigaben (havora-files)", "policies": [],
+        "drives": [
+            {"letter": "Z", "path": "\\\\FILES\\Daten", "label": "Daten",
+             "groups": ["Freigabe Daten", "Freigabe Daten (lesen)"]},
+            {"letter": "P", "path": "\\\\FILES\\Projekte", "label": "Projekte", "groups": ["Freigabe Projekte"]}]}
+    # Dateiname = ID für havora-identity (a-z, 0-9, -)
+    assert re_id(Path(entry["dest"]).stem)
+    data = json.loads(render("files-drives.json.j2", config(dict(DRIVES, netbios_name="NAS"))))
+    assert data["drives"][1]["path"] == "\\\\NAS\\Projekte"
+
+
+def re_id(name):
+    import re
+    return re.fullmatch(r"[a-z0-9-]+", name) is not None
+
+
+def test_suggest_group_and_drive():
+    cfg = config(DRIVES)
+    shares = cfg["files"]["shares"]
+    shares.append({"name": "Neu"})
+    assert hf.suggest(cfg, "files/shares/3/group") == "Freigabe Neu"
+    assert hf.share_group("Neu", read=True) == "Freigabe Neu (lesen)"
+    # Z: und P: belegt: Y:; der eigene Eintrag zählt nicht
+    assert hf.suggest(cfg, "files/shares/3/drive") == "Y:"
+    assert hf.suggest(cfg, "files/shares/0/drive") == "Z:"
+    assert hf.suggest_drive([{"drive": f"{c}:"} for c in hf.DRIVE_LETTERS], None) is None
+    assert hf.suggest_drive([], 0) == "Z:"
+    assert hf.suggest(cfg, "files/shares/3/quota") is None
+    assert hf.suggest(cfg, "files/interface") is None
+
+
+WG_ONLY = json.dumps([{"ifname": "lo", "addr_info": [{"local": "127.0.0.1", "prefixlen": 8}]},
+                      {"ifname": "eth0", "addr_info": [{"local": "203.0.113.5", "prefixlen": 22}]},
+                      {"ifname": "wg0", "addr_info": [{"local": "10.77.0.1", "prefixlen": 24}]}])
+
+
+def test_suggest_address_wireguard(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "SYSFS_NET", tmp_path / "keins")
+    cfg = config({"address": "10.77.0.2"})
+    cfg["access"].pop("internal_networks")
+    cfg["files"].pop("address")
+    # .2 antwortet auf Ping (belegt), .3 frei
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, WG_ONLY), (["ping", "-n", "-q", "-c", "1", "-W", "1", "10.77.0.2"], 0, ""),
+                 (["ping"], 1, "")])
+    assert hf.suggest_address(cfg, fake) == "10.77.0.3"
+    assert not fake.has("arping") and not fake.has("neigh")
+    # Peer-Adressen (10.77.0.10) werden übersprungen, nicht angepingt
+    cfg["access"]["wireguard"]["peers"] = [{"name": "laptop", "allowed_ips": ["10.77.0.2/31"]}]
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, WG_ONLY), (["ping"], 1, "")])
+    assert hf.suggest_address(cfg, fake) == "10.77.0.4"
+    assert [c[-1] for c in fake.has("ping")] == ["10.77.0.4"]
+
+
+def test_suggest_address_lan(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "SYSFS_NET", tmp_path / "keins")
+    cfg = config({"address": "10.77.0.2"})
+    cfg["files"].pop("address")
+    addr = json.dumps([{"ifname": "eth1", "addr_info": [{"local": "192.168.10.5", "prefixlen": 24}]},
+                       {"ifname": "wg0", "addr_info": [{"local": "10.77.0.1", "prefixlen": 24}]}])
+    neigh = json.dumps([{"dst": "192.168.10.6", "state": ["REACHABLE"]},
+                        {"dst": "192.168.10.8", "state": ["FAILED"]}])
+    # .6 Nachbar (übersprungen), .7 antwortet auf ARP, .8 frei
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, addr), (["ip", "-j", "-4", "neigh"], 0, neigh),
+                 (["arping", "-D", "-q", "-c", "1", "-w", "1", "-I", "eth1", "192.168.10.7"], 1, ""),
+                 (["arping"], 0, "")])
+    assert hf.suggest_address(cfg, fake) == "192.168.10.8"
+    assert [c[-1] for c in fake.has("arping")] == ["192.168.10.7", "192.168.10.8"]
+    # files.interface = wg0: WireGuard-Netz statt LAN
+    cfg["files"]["interface"] = "wg0"
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, addr), (["ping"], 1, "")])
+    assert hf.suggest_address(cfg, fake) == "10.77.0.2"
+    # Prüfung geht nicht (kein arping): trotzdem Vorschlag
+    cfg["files"].pop("interface")
+
+    def broken(args, **kwargs):
+        if args[0] == "arping":
+            raise FileNotFoundError("arping")
+        return Fake([(["ip", "-j", "-4", "addr"], 0, addr)])(args, **kwargs)
+    assert hf.suggest_address(cfg, broken) == "192.168.10.6"
+    # alles belegt: kein Vorschlag nach höchstens 5 Proben
+    fake = Fake([(["ip", "-j", "-4", "addr"], 0, addr), (["arping"], 1, "")])
+    assert hf.suggest_address(cfg, fake) is None and len(fake.has("arping")) == 5
+
+
+def test_bin_suggest():
+    cfg = config(DRIVES)
+    for field, expected in (("files/shares/2/drive", "Y:\n"), ("files/shares/2/group", "Freigabe Archiv\n")):
+        done = subprocess.run([str(MODULE / "bin" / "suggest")], input=json.dumps(cfg), capture_output=True,
+                              text=True, env=dict(os.environ, HAVORA_FIELD=field, HAVORA_MODULE="files"))
+        assert done.returncode == 0 and done.stdout == expected
+    done = subprocess.run([str(MODULE / "bin" / "suggest")], input="{}", capture_output=True, text=True,
+                          env=dict(os.environ, HAVORA_FIELD="files/quota"))
+    assert done.returncode == 1 and done.stdout == ""
+
+
+def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
+    gpo = hf.GPO_FILE
+    gpo.parent.mkdir(parents=True)
+    gpo.write_text("{}")
+    conf = conf_json(DRIVES)
+    assert hf.drive_shares(conf) == conf["shares"][:2]
+    # Laufwerke vorhanden: Datei bleibt
+    assert hf.gpo_cleanup(conf) is False and gpo.exists()
+    # keine Laufwerke mehr: Datei weg (havora-identity entfernt die GPO)
+    assert hf.gpo_cleanup(conf_json()) is True and not gpo.exists()
+    assert hf.gpo_cleanup(conf_json()) is False
+    # Abgleich legt Gruppen an und es gibt Laufwerke: GPO-Abgleich sofort
+    fake = Fake([
+        (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
+        ([hf.SAMBA_EXEC, "samba-tool", "group", "show"], 255, "nicht gefunden"),
+        (["zfs", "list", "-H", "-o", "name,quota"], 0, "rpool/hv/files/shares\tnone\n"),
+        (["zfs", "list", "-H", "-t", "snapshot"], 0, ""),
+        (["*", "getent"], 0, "10.77.0.2 STREAM files.ad.muster.de\n"),
+    ] + [(["*", f"--group-info={g}"], 0, f"{g}:x:{101200 + i}:\n")
+         for i, g in enumerate(["Domain Admins", "Freigabe Daten", "Freigabe Daten (lesen)", "Freigabe Projekte",
+                                "Freigabe Archiv"])])
+    for name in ("Daten", "Archiv"):
+        (env / "shares" / name).mkdir(parents=True)
+    report = hf.sync(conf, fake, owner=OWNER)
+    assert "Freigabe Daten (lesen)" in report["groups_created"]
+    assert fake.has("systemctl", "start", "--no-block", hf.GPO_UNIT) and report["gpo_sync"]
+
+
+def test_leave_removes_gpo(env, tmp_path):
+    hf.GPO_FILE.parent.mkdir(parents=True)
+    hf.GPO_FILE.write_text("{}")
+    steps = hf.leave(conf_json(DRIVES), Fake())
+    assert not hf.GPO_FILE.exists() and steps[-1] == "Netzlaufwerke (GPO) entfernt"

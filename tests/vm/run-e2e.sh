@@ -18,6 +18,8 @@
 #   IMAGES=override: Images von havora-dms aus registry.havora-it.de/dms-e2e/…
 #     (dms-images.sh aus freehold-dms)
 #   SKIP_SETUP=1: VM aus einem früheren Lauf (--keep) weiterverwenden
+#   QUICK=1: nach Beitritt und Freigaben per Befehl gleich zu disable/enable
+#     (ohne Rechte-, Snapshot-, Scan-, Netz- und Neustartprüfungen)
 #   <eingabe>/samba-image.tar (optional): Image havora-identity/samba:4.24
 #     für hv-files laden (podman save), Container neu starten
 set -u
@@ -125,6 +127,8 @@ check "Adresse 10.77.0.2/32 auf wg0" sut "ip -4 -o addr show dev wg0 | grep -q '
 echo "== Dateiserver"
 check "Vorbereitung: smbclient, AD-Nutzer" fe prepare
 check "Beitritt zur Domäne (Abgleich), DNS, winbind" fe join
+check "havora files share add|list|remove, Netzlaufwerke (GPO), smbclient" fe shares
+if [ -z "${QUICK:-}" ]; then
 check "Dataset je Freigabe, Quota, ACL" fe datasets
 check "Freigabe Projekte: Gruppe schreibt, andere abgewiesen, nur SMB3" fe rights
 check "Vorgängerversionen (Snapshot zentral, @GMT-Pfad)" fe snapshots
@@ -150,6 +154,7 @@ check "Scan nach Neustart" fe scan Scanneustart
 check "Nur intern nach Neustart" fe network
 check "Status nach Neustart" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status' >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip 'bash /root/e2e/files-e2e.sh status'"
 check "Speicher nach Neustart" memory "nach Neustart"
+fi
 echo "== Abschalten und wieder einschalten"
 check "module disable files: Austritt" fe disable
 check "module enable files: Beitritt" fe enable

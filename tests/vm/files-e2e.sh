@@ -284,6 +284,74 @@ nm)
 	grep -q 'schon vergeben' /tmp/files-e2e-dad.txt
 	echo "OK Abbruch: $(tail -1 /tmp/files-e2e-dad.txt)"
 	;;
+shares)
+	# havora files share add|list|remove (ADR 0036): Antwortdatei, apply,
+	# Gruppen, Freigabe per SMB, Netzlaufwerke per GPO von havora-identity
+	havora files share add Daten --read-group --set drive=Y: --set quota=1G --no-input >/tmp/share-add.txt 2>&1 ||
+		{ tail -15 /tmp/share-add.txt; exit 1; }
+	havora files share add Archiv --no-input >>/tmp/share-add.txt 2>&1 || { tail -15 /tmp/share-add.txt; exit 1; }
+	grep -q 'Freigabe \\\\FILES\\Archiv als Laufwerk Z:' /tmp/share-add.txt
+	havora files share list | sed 's/^/OK   /'
+	python3 - <<'PY'
+import yaml
+s = {x["name"]: x for x in yaml.safe_load(open("/var/lib/havora/havora.yaml"))["files"]["shares"]}
+assert s["Daten"] == {"name": "Daten", "group": "Freigabe Daten", "read_group": "Freigabe Daten (lesen)",
+                      "drive": "Y:", "quota": "1G"}, s["Daten"]
+assert s["Archiv"]["group"] == "Freigabe Archiv" and s["Archiv"]["drive"] == "Z:", s["Archiv"]
+print("OK Antwortdatei: Daten (--set drive=Y:, Lesegruppe), Archiv (Vorschläge Freigabe Archiv, Z:)")
+PY
+	python3 - <<'PY'
+import json
+d = json.load(open("/etc/havora/gpo.d/files-drives.json"))
+assert d["name"] == "Havora Netzlaufwerke" and d["policies"] == [], d
+got = {x["letter"]: (x["path"], x["groups"]) for x in d["drives"]}
+assert got == {"Y": ("\\\\FILES\\Daten", ["Freigabe Daten", "Freigabe Daten (lesen)"]),
+               "Z": ("\\\\FILES\\Archiv", ["Freigabe Archiv"])}, got
+print("OK files-drives.json: Y: \\\\FILES\\Daten, Z: \\\\FILES\\Archiv")
+PY
+	systemctl start havora-files-sync.service
+	for g in "Freigabe Daten" "Freigabe Daten (lesen)" "Freigabe Archiv"; do samba-tool group show "$g" >/dev/null; done
+	echo "OK Gruppen vom Abgleich angelegt"
+	zfs get -H -o value quota rpool/hv/files/shares/Daten | grep -qx 1G
+	echo "OK Dataset Daten mit Quota 1G"
+	samba-tool group addmembers "Freigabe Daten" e2e-fritz >/dev/null
+	echo "Freigabeprobe" >/tmp/share-probe.txt
+	ok=
+	for _ in $(seq 18); do
+		smb_lan e2e-fritz Daten -c 'put /tmp/share-probe.txt probe.txt' >/tmp/share-smb.txt 2>&1 && { ok=1; break; }
+		sleep 10
+	done
+	[ -n "$ok" ] || { tail -5 /tmp/share-smb.txt; exit 1; }
+	smb_lan e2e-fritz Daten -c 'ls probe.txt' | grep -q probe.txt
+	echo "OK //FILES/Daten per smbclient: e2e-fritz (Freigabe Daten) schreibt"
+	! smb_lan e2e-gabi Daten -c 'put /tmp/share-probe.txt gabi.txt' >/dev/null 2>&1
+	echo "OK e2e-gabi (nicht in der Gruppe) abgewiesen"
+	xml=
+	for _ in $(seq 24); do
+		systemctl start havora-identity-gpo.service 2>/dev/null || true
+		xml=$(grep -rl 'FILES\\Archiv' /srv/hv/identity/lib/sysvol --include=Drives.xml 2>/dev/null | head -1)
+		[ -n "$xml" ] && grep -q 'FILES\\Daten' "$xml" && break
+		xml=
+		sleep 5
+	done
+	[ -n "$xml" ] || { /usr/share/havora/modules/identity/scripts/gpo status 2>&1 | tail -5; exit 1; }
+	grep -q 'letter="Y"' "$xml" && grep -q 'letter="Z"' "$xml"
+	grep -q 'Freigabe Daten (lesen)' "$xml"
+	echo "OK Drives.xml mit Y: und Z: und Zielgruppen: $xml"
+	guid=$(echo "$xml" | grep -o '{[0-9A-Fa-f-]*}' | head -1)
+	af=$(python3 -c 'import json; print(json.load(open("/etc/havora/identity-gpo.json"))["auth_file"])')
+	havora-samba-exec samba-tool gpo show "$guid" -A "$af" -H ldap://127.0.0.1 >/tmp/gpo-show.txt 2>&1 ||
+		{ tail -10 /tmp/gpo-show.txt; exit 1; }
+	grep -v WARNING /tmp/gpo-show.txt | head -12 | sed 's/^/OK   /'
+	grep -q 'Havora Netzlaufwerke' /tmp/gpo-show.txt
+	grep -qi '5794DAFD-BE60-433F-88A2-1A31939AC01F' /tmp/gpo-show.txt ||
+		havora-samba-exec samba-tool gpo listall -A "$af" -H ldap://127.0.0.1 2>/dev/null | grep -A8 -i "$guid" | grep -qi '5794DAFD'
+	echo "OK samba-tool gpo show $guid: Havora Netzlaufwerke mit Drive-Maps-CSE"
+	havora files share remove Archiv -y >/tmp/share-rm.txt 2>&1 || { tail -10 /tmp/share-rm.txt; exit 1; }
+	! grep -q Archiv /etc/havora/gpo.d/files-drives.json
+	zfs list rpool/hv/files/shares/Archiv >/dev/null
+	echo "OK share remove Archiv: Laufwerk Z: aus files-drives.json, Dataset bleibt"
+	;;
 disable)
 	# module disable files: Austritt im Hook (hooks.disable, havora-core >= 0.41.0)
 	havora module disable files >/tmp/files-disable.txt 2>&1 || { tail -5 /tmp/files-disable.txt; exit 1; }
@@ -301,7 +369,9 @@ disable)
 	echo "OK Daten bleiben"
 	;;
 enable)
-	havora module enable files >/tmp/files-enable.txt 2>&1 || { tail -5 /tmp/files-enable.txt; exit 1; }
+	# mit --set (ADR 0036; Adresse wie bisher) und ohne Fragen
+	havora module enable files --set files.address=$addr --no-input >/tmp/files-enable.txt 2>&1 ||
+		{ tail -5 /tmp/files-enable.txt; exit 1; }
 	for _ in $(seq 60); do
 		systemctl start havora-files-sync.service 2>/dev/null &&
 			python3 -c 'import json, sys; s=json.load(open("/srv/hv/files/.sync/state.json")); sys.exit(0 if s.get("ok") and s.get("joined") and not s.get("left") else 1)' && break

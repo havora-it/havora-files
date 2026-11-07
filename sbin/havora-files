@@ -1,0 +1,190 @@
+#!/usr/bin/python3 -I
+"""havora-files: Befehle des Moduls files (als root), auch als `havora files …`
+(havora-core >= 0.77.0, ADR 0036).
+
+  havora-files share list [--json]
+      Freigaben aus files.shares mit Gruppen, Laufwerk, Quota
+  havora-files share add NAME [--group G] [--read-group [G]] [--drive X: | --no-drive]
+                         [--quota Q] [--description TEXT] [--set feld=wert]...
+                         [--no-input] [--no-apply]
+      Freigabe in die Antwortdatei eintragen, prüfen, havora apply. Fragt im
+      Terminal Gruppe („Freigabe NAME“), optional Lesegruppe, Laufwerk
+      (nächster freier ab Z:), Quota und Beschreibung ab
+  havora-files share remove NAME [-y] [--no-apply]
+      Freigabe aus der Antwortdatei entfernen; Dataset und Daten bleiben
+
+Schreibt nur in /var/lib/havora/havora.yaml (zeilengenau, Kommentare
+bleiben); fehlende AD-Gruppen legt der Abgleich (havora-files-sync) an,
+Netzlaufwerke verteilt havora-identity per GPO „Havora Netzlaufwerke“.
+"""
+import argparse
+import json
+import os
+import sys
+
+# HAVORA_CORE_LIB: für Tests gegen einen Checkout von freehold-core
+CORE = os.environ.get("HAVORA_CORE_LIB", "/usr/share/havora-core")
+SHARES = ("files", "shares")
+FIELDS = ("group", "read_group", "drive", "quota", "description")
+
+
+def load_api():
+    sys.path.insert(0, CORE)
+    from havora import module_api
+    return module_api
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="havora files", description="Befehle des Dateiservers (havora-files)")
+    p.add_argument("--config", help=argparse.SUPPRESS)
+    p.add_argument("--modules-dir", help=argparse.SUPPRESS)
+    p.add_argument("--secrets", help=argparse.SUPPRESS)
+    sub = p.add_subparsers(dest="command", required=True, metavar="BEFEHL")
+    share = sub.add_parser("share", help="Freigaben (files.shares) anzeigen, anlegen, entfernen")
+    actions = share.add_subparsers(dest="action", required=True, metavar="AKTION")
+    ls = actions.add_parser("list", help="Freigaben anzeigen")
+    ls.add_argument("--json", action="store_true", help="als JSON (wirksame Werte mit Standards)")
+    add = actions.add_parser("add", help="Freigabe anlegen (Antwortdatei, dann havora apply)")
+    add.add_argument("name", help="Freigabename (\\\\server\\name), Buchstaben, Ziffern, _ und -")
+    add.add_argument("--group", help="AD-Gruppe mit Lese- und Schreibrecht (Standard: „Freigabe NAME“)")
+    add.add_argument("--read-group", nargs="?", const=True, default=None, metavar="GRUPPE",
+                     help="AD-Gruppe nur mit Leserecht; ohne Wert „Freigabe NAME (lesen)“")
+    drive = add.add_mutually_exclusive_group()
+    drive.add_argument("--drive", help="Laufwerksbuchstabe, z. B. Z: (Standard: nächster freier ab Z:)")
+    drive.add_argument("--no-drive", action="store_true", help="kein Netzlaufwerk")
+    add.add_argument("--quota", help="Höchstgröße, z. B. 200G (Standard none = unbegrenzt)")
+    add.add_argument("--description", help="Beschreibung im Explorer")
+    add.add_argument("--set", dest="set_values", action="append", default=[], metavar="FELD=WERT",
+                     help="Feld der Freigabe vorbelegen, z. B. --set quota=50G (mehrfach)")
+    add.add_argument("--no-input", action="store_true",
+                     help="nichts abfragen, Vorschläge übernehmen (wie ohne Terminal)")
+    add.add_argument("--no-apply", action="store_true", help="nur Antwortdatei, kein havora apply")
+    rm = actions.add_parser("remove", help="Freigabe entfernen (Daten bleiben)")
+    rm.add_argument("name")
+    rm.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    rm.add_argument("--no-apply", action="store_true", help="nur Antwortdatei, kein havora apply")
+    return p
+
+
+def open_answers(api, args):
+    options = {k: v for k, v in (("config", args.config), ("modules_dir", args.modules_dir),
+                                 ("secrets", args.secrets)) if v}
+    return api.open_answers(**options)
+
+
+def preset_of(args):
+    """Werte aus Optionen und --set; Rohtext, havora prüft ihn gegen das Schema."""
+    preset = {"name": args.name}
+    for item in args.set_values:
+        key, sep, value = item.partition("=")
+        key = key.strip().removeprefix("files.shares.")
+        if not sep or not key:
+            raise ValueError(f"--set {item}: erwartet feld=wert, z. B. quota=50G")
+        if key not in FIELDS:
+            raise ValueError(f"--set {item}: Feld {key} gibt es nicht (erlaubt: {', '.join(FIELDS)})")
+        preset[key] = value
+    for key in FIELDS:
+        value = getattr(args, key)
+        if value is True:          # --read-group ohne Wert
+            value = f"Freigabe {args.name} (lesen)"
+        if value is not None:
+            preset[key] = value
+    return preset
+
+
+def cmd_list(args):
+    api = load_api()
+    answers = open_answers(api, args)
+    shares = (answers.effective().get("files") or {}).get("shares") or []
+    if args.json:
+        print(json.dumps(shares, ensure_ascii=False, indent=2))
+        return 0
+    if not shares:
+        print("Keine Freigaben (havora files share add NAME)")
+        return 0
+    netbios = (answers.effective().get("files") or {}).get("netbios_name", "FILES")
+    rows = [("Freigabe", "Pfad", "Gruppe", "Lesegruppe", "Laufwerk", "Quota", "Beschreibung")]
+    for s in shares:
+        rows.append((s["name"], f"\\\\{netbios}\\{s['name']}", s["group"], s.get("read_group") or "-",
+                     s.get("drive") or "-", s.get("quota") or "none", s.get("description") or ""))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
+    return 0
+
+
+def cmd_add(args):
+    api = load_api()
+    answers = open_answers(api, args)
+    if answers.find(SHARES, "name", args.name) is not None:
+        print(f"FEHLER Freigabe {args.name} gibt es schon (havora files share list)", file=sys.stderr)
+        return 1
+    try:
+        preset = preset_of(args)
+    except ValueError as e:
+        print(f"FEHLER {e}", file=sys.stderr)
+        return 2
+    # --no-drive: Laufwerk nicht abfragen und keinen Vorschlag übernehmen
+    fields = [k for k in ("name",) + FIELDS if k != "drive"] if args.no_drive else None
+    try:
+        entry = answers.ask_item(SHARES, preset=preset, fields=fields,
+                                 interactive=False if args.no_input else None)
+    except api.Missing as e:
+        api.print_missing(e, "havora files share add")
+        return 1
+    except api.Abort as e:
+        print(f"FEHLER {e}", file=sys.stderr)
+        return 1
+    except api.HavoraError as e:
+        print(f"FEHLER {e}", file=sys.stderr)
+        return 1
+    answers.add_item(SHARES, entry)
+    code = answers.commit(apply=not args.no_apply)
+    if code == 0:
+        netbios = (answers.effective().get("files") or {}).get("netbios_name", "FILES")
+        groups = " bzw. ".join(f"„{g}“" for g in (entry["group"], entry.get("read_group")) if g)
+        drive = f" als Laufwerk {entry['drive']}" if entry.get("drive") else ""
+        print(f"Freigabe \\\\{netbios}\\{entry['name']}{drive} für die Mitglieder von {groups}; "
+              "fehlende Gruppen legt der Abgleich leer an (Mitglieder: samba-tool group addmembers)")
+    return code
+
+
+def cmd_remove(args):
+    api = load_api()
+    answers = open_answers(api, args)
+    index = answers.find(SHARES, "name", args.name)
+    if index is None:
+        print(f"FEHLER Freigabe {args.name} gibt es nicht (havora files share list)", file=sys.stderr)
+        return 1
+    name = answers.items(SHARES)[index]["name"]
+    pool = answers.effective().get("storage", {}).get("pool", "<pool>")
+    note = (f"Die Daten bleiben im Dataset {pool}/hv/files/shares/{name} (havora status nennt es; "
+            f"löschen von Hand: zfs destroy -r {pool}/hv/files/shares/{name}).")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(f"FEHLER Freigabe {name} entfernen: ohne Terminal nur mit -y", file=sys.stderr)
+            return 2
+        print(f"Freigabe {name} entfernen? Sie ist danach nicht mehr erreichbar, ihr Netzlaufwerk verschwindet. {note}")
+        try:
+            reply = input("Entfernen? [j/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            reply = ""
+        if reply not in ("j", "ja", "y", "yes"):
+            print("Abgebrochen, Antwortdatei unverändert")
+            return 1
+    answers.remove_item(SHARES, index)
+    code = answers.commit(apply=not args.no_apply)
+    if code == 0:
+        print(note)
+    return code
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    if args.command == "share":
+        return {"list": cmd_list, "add": cmd_add, "remove": cmd_remove}[args.action](args)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

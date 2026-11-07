@@ -1,1 +1,2 @@
 module/* usr/share/havora/modules/files
+sbin/havora-files usr/sbin

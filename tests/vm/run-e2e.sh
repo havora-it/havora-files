@@ -82,7 +82,7 @@ reboot_healthy() {
 
 if [ -z "${SKIP_SETUP:-}" ]; then
 	echo "== VM $vmid ($ip) mit bashclub OS aus der ISO (${MEMORY:-16384} MiB RAM)"
-	MEMORY=${MEMORY:-16384} DISK=40 PORT=${PORT:-8188} sh "$input/bashclub-os-sut.sh" "$vmid" "$ip" "$mac" ||
+	MEMORY=${MEMORY:-16384} DISK=${DISK:-40} PORT=${PORT:-8188} sh "$input/bashclub-os-sut.sh" "$vmid" "$ip" "$mac" ||
 		{ echo "Installation gescheitert"; exit 1; }
 	wait_sut || { echo "Testserver nicht erreichbar"; exit 1; }
 

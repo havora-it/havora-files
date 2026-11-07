@@ -1,13 +1,16 @@
 {#- Netzlaufwerke per GPO „Havora Netzlaufwerke“ (havora-identity >= 0.36.0,
     /etc/havora/gpo.d, ADR 0036): je Freigabe mit drive ein Laufwerk
-    \\<netbios_name>\<name> für die Mitglieder von group und read_group.
+    \\<netbios_name>.<realm>\<name> (voller DNS-Name wie im AD-DNS und im
+    Kerberos-SPN des Mitgliedsservers, auch ohne DNS-Suffix über WireGuard)
+    für die Mitglieder von group und read_group.
     Nur gerendert, solange eine Freigabe ein Laufwerk hat (module.yaml:
     when); ohne Laufwerke löscht der Abgleich die Datei. -#}
 {%- set files = config.files -%}
+{%- set host = (files.netbios_name ~ "." ~ config.identity.realm) | lower -%}
 {%- set drives = [] -%}
 {%- for share in files.shares if share.drive is defined and share.drive -%}
 {%- set _ = drives.append({"letter": share.drive[0],
-                           "path": "\\\\" ~ files.netbios_name ~ "\\" ~ share.name,
+                           "path": "\\\\" ~ host ~ "\\" ~ share.name,
                            "label": share.name,
                            "groups": [share.group] + ([share.read_group] if share.read_group is defined and share.read_group else [])}) -%}
 {%- endfor -%}

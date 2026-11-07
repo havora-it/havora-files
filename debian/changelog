@@ -9,8 +9,9 @@ havora-files (0.3.0) unstable; urgency=medium
   * Neues Feld files.shares[].drive: Netzlaufwerk (D: bis Z:, eindeutig).
     templates/files-drives.json.j2 schreibt /etc/havora/gpo.d/
     files-drives.json, daraus legt havora-identity (>= 0.36.0) die GPO
-    „Havora Netzlaufwerke“ an: \\<netbios_name>\<name> für group und
-    read_group. Ohne Laufwerke bzw. beim Abschalten löscht havora-files die
+    „Havora Netzlaufwerke“ an: \\<netbios_name>.<realm>\<name> (voller
+    DNS-Name wie im AD-DNS und im SPN, Entscheidung 2026-11-07) für group
+    und read_group. Ohne Laufwerke bzw. beim Abschalten löscht havora-files die
     Datei. Legt der Abgleich Gruppen an, stößt er den GPO-Abgleich an.
   * Vorschläge (suggest, bin/suggest): files.address = nächste freie
     Adresse über der des Servers im lokalen Netz bzw. WireGuard-Netz (ARP

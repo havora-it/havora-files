@@ -92,6 +92,16 @@ def preset_of(args):
     return preset
 
 
+def server(answers):
+    """Voller DNS-Name des Dateiservers (<netbios_name>.<realm>, wie im AD-DNS)."""
+    config = answers.effective()
+    netbios = (config.get("files") or {}).get("netbios_name", "FILES")
+    # Standard wie havora-core: ad.<domain.primary>
+    realm = (config.get("identity") or {}).get("realm") or \
+        ("ad." + config["domain"]["primary"] if (config.get("domain") or {}).get("primary") else None)
+    return f"{netbios}.{realm}".lower() if realm else netbios
+
+
 def cmd_list(args):
     api = load_api()
     answers = open_answers(api, args)
@@ -102,10 +112,10 @@ def cmd_list(args):
     if not shares:
         print("Keine Freigaben (havora files share add NAME)")
         return 0
-    netbios = (answers.effective().get("files") or {}).get("netbios_name", "FILES")
+    host = server(answers)
     rows = [("Freigabe", "Pfad", "Gruppe", "Lesegruppe", "Laufwerk", "Quota", "Beschreibung")]
     for s in shares:
-        rows.append((s["name"], f"\\\\{netbios}\\{s['name']}", s["group"], s.get("read_group") or "-",
+        rows.append((s["name"], f"\\\\{host}\\{s['name']}", s["group"], s.get("read_group") or "-",
                      s.get("drive") or "-", s.get("quota") or "none", s.get("description") or ""))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for row in rows:
@@ -141,10 +151,10 @@ def cmd_add(args):
     answers.add_item(SHARES, entry)
     code = answers.commit(apply=not args.no_apply)
     if code == 0:
-        netbios = (answers.effective().get("files") or {}).get("netbios_name", "FILES")
+        host = server(answers)
         groups = " bzw. ".join(f"„{g}“" for g in (entry["group"], entry.get("read_group")) if g)
         drive = f" als Laufwerk {entry['drive']}" if entry.get("drive") else ""
-        print(f"Freigabe \\\\{netbios}\\{entry['name']}{drive} für die Mitglieder von {groups}; "
+        print(f"Freigabe \\\\{host}\\{entry['name']}{drive} für die Mitglieder von {groups}; "
               "fehlende Gruppen legt der Abgleich leer an (Mitglieder: samba-tool group addmembers)")
     return code
 

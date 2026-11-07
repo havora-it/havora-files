@@ -48,7 +48,7 @@ auf (havora\-core 0.77.0 oder neuer).
 .TP
 .B share list
 Zeigt die Freigaben mit Pfad
-.RI \e\e netbios_name \e name ,
+.RI \e\e netbios_name . realm \e name ,
 Gruppe, Lesegruppe, Laufwerk, Quota und Beschreibung;
 .B \-\-json
 gibt die wirksamen Einträge (mit Standardwerten) als JSON aus.
@@ -96,7 +96,8 @@ Für jede Freigabe mit Laufwerk schreibt
 .IR /etc/havora/gpo.d/files\-drives.json .
 havora\-identity (0.36.0 oder neuer) legt daraus die GPO
 „Havora Netzlaufwerke“ an: je Freigabe eine Laufwerkszuordnung
-.RI \e\e netbios_name \e name
+.RI \e\e netbios_name . realm \e name
+(voller DNS\-Name wie im AD\-DNS und im Kerberos\-SPN des Mitgliedsservers)
 mit Zielgruppenadressierung auf Gruppe und Lesegruppe. Fehlt eine Gruppe
 noch, überspringt havora\-identity dieses Laufwerk, bis der Abgleich sie
 angelegt hat (er stößt den GPO\-Abgleich dann sofort an). Hat keine Freigabe

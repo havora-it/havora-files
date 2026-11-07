@@ -691,13 +691,13 @@ def test_gpo_drives_template():
         "name": "Havora Netzlaufwerke", "module": "files",
         "description": "Netzlaufwerke der Dateifreigaben (havora-files)", "policies": [],
         "drives": [
-            {"letter": "Z", "path": "\\\\FILES\\Daten", "label": "Daten",
+            {"letter": "Z", "path": "\\\\files.ad.muster.de\\Daten", "label": "Daten",
              "groups": ["Freigabe Daten", "Freigabe Daten (lesen)"]},
-            {"letter": "P", "path": "\\\\FILES\\Projekte", "label": "Projekte", "groups": ["Freigabe Projekte"]}]}
+            {"letter": "P", "path": "\\\\files.ad.muster.de\\Projekte", "label": "Projekte", "groups": ["Freigabe Projekte"]}]}
     # Dateiname = ID für havora-identity (a-z, 0-9, -)
     assert re_id(Path(entry["dest"]).stem)
     data = json.loads(render("files-drives.json.j2", config(dict(DRIVES, netbios_name="NAS"))))
-    assert data["drives"][1]["path"] == "\\\\NAS\\Projekte"
+    assert data["drives"][1]["path"] == "\\\\nas.ad.muster.de\\Projekte"
 
 
 def re_id(name):

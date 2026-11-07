@@ -290,7 +290,7 @@ shares)
 	havora files share add Daten --read-group --set drive=Y: --set quota=1G --no-input >/tmp/share-add.txt 2>&1 ||
 		{ tail -15 /tmp/share-add.txt; exit 1; }
 	havora files share add Archiv --no-input >>/tmp/share-add.txt 2>&1 || { tail -15 /tmp/share-add.txt; exit 1; }
-	grep -q 'Freigabe \\\\FILES\\Archiv als Laufwerk Z:' /tmp/share-add.txt
+	grep -qF "Freigabe \\\\files.$realm\\Archiv als Laufwerk Z:" /tmp/share-add.txt
 	havora files share list | sed 's/^/OK   /'
 	python3 - <<'PY'
 import yaml
@@ -300,14 +300,15 @@ assert s["Daten"] == {"name": "Daten", "group": "Freigabe Daten", "read_group": 
 assert s["Archiv"]["group"] == "Freigabe Archiv" and s["Archiv"]["drive"] == "Z:", s["Archiv"]
 print("OK Antwortdatei: Daten (--set drive=Y:, Lesegruppe), Archiv (Vorschläge Freigabe Archiv, Z:)")
 PY
-	python3 - <<'PY'
-import json
+	E2E_REALM=$realm python3 - <<'PY'
+import json, os
+host = "\\\\files." + os.environ["E2E_REALM"] + "\\"
 d = json.load(open("/etc/havora/gpo.d/files-drives.json"))
 assert d["name"] == "Havora Netzlaufwerke" and d["policies"] == [], d
 got = {x["letter"]: (x["path"], x["groups"]) for x in d["drives"]}
-assert got == {"Y": ("\\\\FILES\\Daten", ["Freigabe Daten", "Freigabe Daten (lesen)"]),
-               "Z": ("\\\\FILES\\Archiv", ["Freigabe Archiv"])}, got
-print("OK files-drives.json: Y: \\\\FILES\\Daten, Z: \\\\FILES\\Archiv")
+assert got == {"Y": (host + "Daten", ["Freigabe Daten", "Freigabe Daten (lesen)"]),
+               "Z": (host + "Archiv", ["Freigabe Archiv"])}, got
+print(f"OK files-drives.json: Y: {host}Daten, Z: {host}Archiv")
 PY
 	systemctl start havora-files-sync.service
 	for g in "Freigabe Daten" "Freigabe Daten (lesen)" "Freigabe Archiv"; do samba-tool group show "$g" >/dev/null; done
@@ -329,8 +330,8 @@ PY
 	xml=
 	for _ in $(seq 24); do
 		systemctl start havora-identity-gpo.service 2>/dev/null || true
-		xml=$(grep -rl 'FILES\\Archiv' /srv/hv/identity/lib/sysvol --include=Drives.xml 2>/dev/null | head -1)
-		[ -n "$xml" ] && grep -q 'FILES\\Daten' "$xml" && break
+		xml=$(grep -rlF "files.$realm\\Archiv" /srv/hv/identity/lib/sysvol --include=Drives.xml 2>/dev/null | head -1)
+		[ -n "$xml" ] && grep -qF "files.$realm\\Daten" "$xml" && break
 		xml=
 		sleep 5
 	done
@@ -347,6 +348,15 @@ PY
 	grep -qi '5794DAFD-BE60-433F-88A2-1A31939AC01F' /tmp/gpo-show.txt ||
 		havora-samba-exec samba-tool gpo listall -A "$af" -H ldap://127.0.0.1 2>/dev/null | grep -A8 -i "$guid" | grep -qi '5794DAFD'
 	echo "OK samba-tool gpo show $guid: Havora Netzlaufwerke mit Drive-Maps-CSE"
+	# Kerberos: SPN für den vollen DNS-Namen (Ziel der Netzlaufwerke), sonst NTLM
+	samba-tool spn list 'FILES$' >/tmp/files-spn.txt 2>&1 || { cat /tmp/files-spn.txt; exit 1; }
+	grep -i "files.$realm" /tmp/files-spn.txt | sed 's/^ */OK   SPN /'
+	grep -qix "[[:space:]]*HOST/files.$realm" /tmp/files-spn.txt
+	echo "OK SPN HOST/files.$realm am Computerkonto FILES\$"
+	$as_files podman exec havora-files-samba smbclient "//files.$realm/Daten" --use-kerberos=required \
+		-U "$domain\\e2e-fritz%$(pw)" -c 'ls probe.txt' >/tmp/files-krb.txt 2>&1 || { tail -5 /tmp/files-krb.txt; exit 1; }
+	grep -q probe.txt /tmp/files-krb.txt
+	echo "OK smbclient //files.$realm/Daten mit --use-kerberos=required (kein NTLM)"
 	havora files share remove Archiv -y >/tmp/share-rm.txt 2>&1 || { tail -10 /tmp/share-rm.txt; exit 1; }
 	! grep -q Archiv /etc/havora/gpo.d/files-drives.json
 	zfs list rpool/hv/files/shares/Archiv >/dev/null

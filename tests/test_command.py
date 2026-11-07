@@ -84,7 +84,7 @@ def test_add_interactive(setup, tty, capsys):
                        "files.shares.1.drive [Y:]: ", "files.shares.1.quota [none]: ",
                        "files.shares.1.description: "]
     out = capsys.readouterr().out
-    assert "Geändert:" in out and "\\\\FILES\\Projekte als Laufwerk Y:" in out
+    assert "Geändert:" in out and "\\\\files.ad.muster-stb.de\\Projekte als Laufwerk Y:" in out
     # Kommentar bleibt
     assert "  # Dateiserver\n" in config.read_text()
 
@@ -124,7 +124,7 @@ def test_list(setup, capsys):
     assert cmd.main([*base, "share", "list"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].split() == ["Freigabe", "Pfad", "Gruppe", "Lesegruppe", "Laufwerk", "Quota", "Beschreibung"]
-    assert out[1].split() == ["Daten", "\\\\FILES\\Daten", "Freigabe", "Daten", "-", "Z:", "none"]
+    assert out[1].split() == ["Daten", "\\\\files.ad.muster-stb.de\\Daten", "Freigabe", "Daten", "-", "Z:", "none"]
     assert cmd.main([*base, "share", "list", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data == [{"name": "Daten", "group": "Freigabe Daten", "drive": "Z:", "quota": "none"}]

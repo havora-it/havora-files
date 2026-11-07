@@ -14,7 +14,19 @@ jobs:
     steps:
       - uses: https://code.bashclub.org/bashclub/ci-tools/setup-distro@v1
       - uses: actions/checkout@v4
+      - name: freehold-core holen (havora.safefs für die Tests)
+        env:
+          # Lesezugriff auf das (bis zum ersten Release private) freehold-core
+          TOKEN: ${{ secrets.FREEHOLD_CI_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::error::Org-Secret FREEHOLD_CI_TOKEN fehlt (Lesezugriff auf freehold-core)"; exit 1; fi
+          auth=$(printf 'ci:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" clone -q --depth 1 -b main \
+            https://code.bashclub.org/freehold-office/freehold-core.git /tmp/freehold-core
+          git -C /tmp/freehold-core log --oneline -1
       - name: Lint, Tests, Paketbau, Installationstest
+        env:
+          HAVORA_CORE_SRC: /tmp/freehold-core
         run: sh tests/ci.sh
       - name: Quadlet-Lint (freehold-ci)
         env:

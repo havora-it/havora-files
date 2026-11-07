@@ -1,3 +1,20 @@
+havora-files (0.3.1) unstable; urgency=medium
+
+  * Scan-Eingang (havora-files-scan.timer, root): Dateien wandern über
+    havora.safefs (havora-core >= 0.79.0) und Deskriptoren vom Home von
+    hv-files in den Eingangsordner von havora-dms; Symlinks werden
+    übersprungen, Temp-Datei mit O_EXCL/O_NOFOLLOW, Eigentümer und Rechte
+    per Deskriptor. Bisher folgten copyfile (nach der Prüfung auf Symlink),
+    chown und chmod einem Symlink, den hv-files bzw. hv-dms anlegen kann.
+  * Zustand (.sync/*.json, Timer): atomar über havora.safefs statt der
+    Temp-Datei mit festem Namen; .sync gehört root, gelesen werden nur
+    Dateien von root. Rechte neuer Freigaben (chown/chmod) und das Entfernen
+    des Markers beim Austritt ebenfalls über havora.safefs.
+  * Tests: Angriffstests mit Symlinks (als root im CI-Container); die CI
+    holt dafür freehold-core (HAVORA_CORE_SRC).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 07 Nov 2026 20:16:16 +0100
+
 havora-files (0.3.0) unstable; urgency=medium
 
   * Freigaben per Befehl (ADR 0036, Entscheidungen Thorsten 2026-11-07):

@@ -13,9 +13,17 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
+
+# havora.safefs aus havora-core (>= 0.79.0): /srv/hv/files gehört hv-files, der
+# Eingangsordner von havora-dms hv-dms; beide können dort Einträge durch
+# Symlinks ersetzen. safefs folgt ihnen nicht
+sys.path.insert(0, os.environ.get("HAVORA_CORE_LIB", "/usr/share/havora-core"))
+from havora import safefs  # noqa: E402
 
 CONFIG = Path(os.environ.get("HAVORA_FILES_CONFIG", "/etc/havora/files.json"))
 HOME = Path(os.environ.get("HAVORA_FILES_HOME", "/srv/hv/files"))
@@ -99,18 +107,20 @@ def read_config(path=CONFIG):
 
 
 def write_json(path, data, mode=0o644):
+    """Atomar über havora.safefs; das Verzeichnis gehört root (auch .sync im Home von hv-files)."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    safefs.ensure_dir(str(path.parent), 0o755, 0, 0, parents=True)
+    safefs.write_file(str(path), json.dumps(data, indent=2) + "\n", mode, 0, 0)
 
 
 def read_json(path):
+    """JSON ohne Symlink-Folge; nur Dateien von root (bzw. vom Aufrufer) zählen."""
     try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+        st = safefs.stat(str(path))
+        if st is None or st.st_uid not in (0, os.geteuid()):
+            return None
+        return json.loads(safefs.read_text(str(path)))
+    except (OSError, ValueError, safefs.SafeFsError):
         return None
 
 
@@ -459,35 +469,71 @@ def list_snapshots(dataset, runner=run):
 def scan_move(source, target, t=None, settle=SCAN_SETTLE):
     """Fertige Dateien aus dem Scan-Eingang in den Eingangsordner von
     havora-dms: erst unter ._havora-* (ignoriert Paperless), Eigentümer wie
-    der Zielordner, dann umbenennen. Rückgabe: Liste der Zielnamen."""
+    der Zielordner, dann umbenennen. Rückgabe: Liste der Zielnamen.
+
+    Läuft als root zwischen den Homes von hv-files und hv-dms: alles über
+    Deskriptoren (havora.safefs, O_NOFOLLOW), Symlinks werden übersprungen."""
     t = now() if t is None else t
-    source, target = Path(source), Path(target)
-    st = target.stat()
     moved = []
-    for path in sorted(source.rglob("*")):
-        if not path.is_file() or path.is_symlink() or path.name.startswith("."):
-            continue
-        if t - path.stat().st_mtime < settle:
-            continue
-        final = target / path.name
-        n = 1
-        while final.exists():
-            final = target / f"{path.stem}-{n}{path.suffix}"
-            n += 1
-        tmp = target / f"._havora-scan-{final.name}"
-        shutil.copyfile(path, tmp)
-        os.chown(tmp, st.st_uid, st.st_gid)
-        os.chmod(tmp, 0o640)
-        with open(tmp, "rb") as f:
-            os.fsync(f.fileno())
-        os.rename(tmp, final)
-        path.unlink()
-        moved.append(final.name)
-    # Leere Unterordner (manche Geräte legen je Auftrag einen an)
-    for path in sorted(source.rglob("*"), reverse=True):
-        if path.is_dir() and not any(path.iterdir()) and t - path.stat().st_mtime >= settle:
-            path.rmdir()
+    with safefs.opendir(str(target)) as dst, safefs.opendir(str(source)) as src:
+        _scan_dir(src, dst, os.fstat(dst.fd), t, settle, moved)
     return moved
+
+
+def _scan_dir(d, dst, owner, t, settle, moved):
+    for name in sorted(os.listdir(d.fd)):
+        try:
+            st = os.stat(name, dir_fd=d.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            with d.opendir(name) as sub:
+                _scan_dir(sub, dst, owner, t, settle, moved)
+                # Leere Unterordner (manche Geräte legen je Auftrag einen an)
+                empty_since = None if os.listdir(sub.fd) else os.fstat(sub.fd).st_mtime
+            if empty_since is not None and t - empty_since >= settle:
+                d.rmdir(name)
+        elif stat.S_ISREG(st.st_mode) and not name.startswith(".") and t - st.st_mtime >= settle:
+            moved.append(_scan_file(d, name, dst, owner))
+
+
+def _exists(d, name):
+    try:
+        os.stat(name, dir_fd=d.fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _scan_file(d, name, dst, owner):
+    stem, dot, suffix = name.rpartition(".")
+    if not stem:
+        stem, dot, suffix = name, "", ""
+    final, n = name, 1
+    while _exists(dst, final):
+        final = f"{stem}-{n}{dot}{suffix}"
+        n += 1
+    tmp = f"._havora-scan-{final}"
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=d.fd)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise safefs.SafeFsError(f"{d.path / name}: keine reguläre Datei")
+        dst.unlink(tmp, missing_ok=True)
+        out_fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                         dir_fd=dst.fd)
+        try:
+            with os.fdopen(out_fd, "wb") as out:
+                shutil.copyfileobj(f, out)
+                out.flush()
+                os.fchown(out.fileno(), owner.st_uid, owner.st_gid)
+                os.fchmod(out.fileno(), 0o640)
+                os.fsync(out.fileno())
+            os.rename(tmp, final, src_dir_fd=dst.fd, dst_dir_fd=dst.fd)
+        except BaseException:
+            dst.unlink(tmp, missing_ok=True)
+            raise
+    d.unlink(name)
+    return final
 
 
 def scan_waiting(source, t=None):
@@ -568,9 +614,9 @@ def ensure_datasets(conf, runner=run, owner=None):
         dataset = f"{parent}/{name}"
         if name not in existing:
             runner(["zfs", "create", "-o", f"quota={quota}", dataset], check=True)
-            path = HOME / "shares" / name
-            os.chown(path, *owner)
-            os.chmod(path, 0o770)
+            path = str(HOME / "shares" / name)
+            safefs.chown(path, *owner)
+            safefs.chmod(path, 0o770)
             created.append(name)
         elif existing[name] != quota and not (quota == "none" and existing[name] in ("none", "-", "0")):
             runner(["zfs", "set", f"quota={quota}", dataset], check=True)
@@ -774,10 +820,12 @@ def leave(conf, runner=run):
     if samba(["samba-tool", "computer", "show", conf["netbios_name"]], runner, check=False).returncode == 0:
         samba(["samba-tool", "user", "disable", f"--filter=(sAMAccountName={conf['netbios_name']}$)"], runner)
         steps.append(f"Computerkonto {conf['netbios_name']}$ deaktiviert")
-    marker = HOME / "lib" / "havora-joined"
-    if marker.exists():
-        marker.unlink()
+    try:
+        # bei einem Symlink nur der Symlink selbst
+        safefs.unlink(str(HOME / "lib" / "havora-joined"))
         steps.append("Marker entfernt")
+    except FileNotFoundError:
+        pass
     previous = read_json(ADDRESS_STATE)
     if previous:
         address_remove(previous, runner)

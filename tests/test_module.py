@@ -817,3 +817,92 @@ def test_leave_removes_gpo(env, tmp_path):
     hf.GPO_FILE.write_text("{}")
     steps = hf.leave(conf_json(DRIVES), Fake())
     assert not hf.GPO_FILE.exists() and steps[-1] == "Netzlaufwerke (GPO) entfernt"
+
+
+# --- Angriffe über Symlinks (havora.safefs): scan und sync laufen als root
+# (Timer); /srv/hv/files gehört hv-files, der Eingangsordner von havora-dms
+# hv-dms. Nur als root aussagekräftig (CI-Container).
+ATTACKER = 65534  # nobody
+needs_root = pytest.mark.skipif(os.geteuid() != 0, reason="Angriffstest braucht root (Container)")
+
+
+def owned(*paths):
+    for p in paths:
+        os.chown(p, ATTACKER, ATTACKER, follow_symlinks=False)
+
+
+def secret(tmp_path, name="victim"):
+    outside = tmp_path / "outside"
+    outside.mkdir(exist_ok=True)
+    v = outside / name
+    v.write_text("GEHEIM")
+    return v
+
+
+def intact(v):
+    st = v.stat()
+    return v.read_text() == "GEHEIM" and (st.st_uid, st.st_mode & 0o777) == (0, 0o644)
+
+
+@needs_root
+def test_write_json_state_symlink(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    owned(home)
+    monkeypatch.setattr(hf, "STATE_DIR", home / ".sync")
+    victim = secret(tmp_path)
+    (home / ".sync").symlink_to(victim.parent)
+    with pytest.raises(Exception, match="Symlink"):
+        hf.write_json(hf.STATE_DIR / "scan.json", {"error": None})
+    assert intact(victim) and sorted(p.name for p in victim.parent.iterdir()) == ["victim"]
+    (home / ".sync").unlink()
+    (home / ".sync").mkdir()
+    owned(home / ".sync")
+    (home / ".sync" / ".scan.json.tmp").symlink_to(victim)
+    planted = home / ".sync" / "state.json"
+    planted.write_text('{"joined": true}')
+    owned(planted)
+    hf.write_json(hf.STATE_DIR / "scan.json", {"error": None})
+    assert intact(victim) and hf.read_json(hf.STATE_DIR / "scan.json") == {"error": None}
+    assert (home / ".sync").stat().st_uid == 0
+    # untergeschobene Zustandsdatei des Dienstnutzers zählt nicht
+    assert hf.read_json(planted) is None
+
+
+@needs_root
+def test_scan_move_symlinks(tmp_path):
+    src, dst = tmp_path / "scan", tmp_path / "consume"
+    src.mkdir()
+    dst.mkdir()
+    victim = secret(tmp_path)
+    victim2 = secret(tmp_path, "victim2")
+    T0 = int(__import__("time").time())
+    old = T0 - 120
+    (src / "a.pdf").write_bytes(b"%PDF")
+    os.utime(src / "a.pdf", (old, old))
+    (src / "x.pdf").symlink_to(victim)
+    (src / "job").symlink_to(victim.parent)
+    os.utime(src / "x.pdf", (old, old), follow_symlinks=False)
+    (dst / "._havora-scan-a.pdf").symlink_to(victim2)
+    owned(src, src / "a.pdf", src / "x.pdf", src / "job", dst, dst / "._havora-scan-a.pdf")
+    moved = hf.scan_move(src, dst, T0)
+    assert moved == ["a.pdf"] and (dst / "a.pdf").read_bytes() == b"%PDF"
+    st = (dst / "a.pdf").stat()
+    assert (st.st_uid, st.st_mode & 0o777) == (ATTACKER, 0o640)
+    assert intact(victim) and intact(victim2)
+    assert not any(b"GEHEIM" in p.read_bytes() for p in dst.iterdir() if p.is_file() and not p.is_symlink())
+    assert sorted(p.name for p in victim.parent.iterdir()) == ["victim", "victim2"]
+
+
+@needs_root
+def test_scan_move_target_symlink(tmp_path):
+    dms = tmp_path / "dms"
+    src = tmp_path / "scan"
+    dms.mkdir()
+    src.mkdir()
+    victim = secret(tmp_path)
+    (dms / "consume").symlink_to(victim.parent)
+    owned(dms, src)
+    with pytest.raises(Exception, match="Symlink"):
+        hf.scan_move(src, dms / "consume", 0)
+    assert intact(victim)

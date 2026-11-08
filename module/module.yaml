@@ -97,8 +97,9 @@ files:
     owner: root
   # Netzlaufwerke per GPO „Havora Netzlaufwerke“ (havora-identity >= 0.36.0
   # gleicht gpo.d per Pfad-Unit ab): nur solange eine Freigabe ein Laufwerk
-  # hat; danach löscht bin/sync die Datei (bzw. bin/leave beim Abschalten),
-  # havora-identity entfernt dann die GPO
+  # hat; danach setzt bin/sync "drives": [] (havora-identity >= 0.40.1 löscht
+  # die früheren Buchstaben noch 90 Tage und entfernt dann die GPO), ebenso
+  # bin/leave beim Abschalten
   - template: files-drives.json.j2
     dest: /etc/havora/gpo.d/files-drives.json
     mode: "0644"

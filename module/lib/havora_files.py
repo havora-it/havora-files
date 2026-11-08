@@ -66,7 +66,7 @@ JOIN_ACES = [
 RESERVED_SHARES = {"scan", "homes", "global", "printers", "ipc$", "print$"}
 # Netzlaufwerke per GPO von havora-identity (>= 0.36.0, Pfad-Unit auf gpo.d);
 # Datei aus templates/files-drives.json.j2, solange eine Freigabe ein
-# Laufwerk hat
+# Laufwerk hat; danach und beim Abschalten mit "drives": [] (gpo_empty)
 GPO_FILE = Path(os.environ.get("HAVORA_FILES_GPO_FILE", "/etc/havora/gpo.d/files-drives.json"))
 GPO_UNIT = "havora-identity-gpo.service"
 # Laufwerksbuchstaben für Vorschläge: ab Z: abwärts, A–C nie
@@ -371,15 +371,37 @@ def drive_shares(conf):
     return [s for s in conf.get("shares") or [] if s.get("drive")]
 
 
-def gpo_cleanup(conf, path=None):
-    """Keine Freigabe mehr mit Laufwerk: Definition löschen (havora-identity
-    entfernt dann die GPO). apply schreibt sie nur, solange es Laufwerke
-    gibt (module.yaml: when) und entfernt sie selbst nicht. True: gelöscht."""
+def gpo_empty(path=None):
+    """Definition mit "drives": [] neu schreiben (Rest unverändert); True, wenn
+    sie Laufwerke hatte. Fehlt sie oder ist sie unlesbar: nichts tun."""
     path = Path(path or GPO_FILE)
-    if drive_shares(conf) or not path.exists():
+    try:
+        definition = json.loads(path.read_text())
+    except (OSError, ValueError):
         return False
-    path.unlink()
+    if not isinstance(definition, dict) or not definition.get("drives"):
+        return False
+    definition["drives"] = []
+    # /etc/havora/gpo.d gehört root: atomar über eine Temp-Datei daneben
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    with open(tmp, "x") as f:
+        f.write(json.dumps(definition, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
     return True
+
+
+def gpo_cleanup(conf, path=None):
+    """Keine Freigabe mehr mit Laufwerk: Definition mit "drives": [] stehen
+    lassen statt sie zu löschen. havora-identity (>= 0.40.1) schreibt dann
+    noch 90 Tage Löschelemente für die früheren Buchstaben, damit verbundene
+    Laufwerke auch bei den Clients verschwinden; ohne Definition löschte es
+    die GPO samt Löschelementen. apply schreibt die Datei nur, solange es
+    Laufwerke gibt (module.yaml: when), und entfernt sie selbst nicht; ganz
+    weg ist sie auch mit bin/leave nicht (dort ebenfalls geleert). True: geleert."""
+    if drive_shares(conf):
+        return False
+    return gpo_empty(path)
 
 
 def local_addresses(runner=run):
@@ -916,10 +938,11 @@ def leave(conf, runner=run):
         steps.append(f"Adresse {previous['address']} entfernt")
     runner(["systemctl", "disable", "--now", *UNITS])
     steps.append("Timer abgeschaltet")
-    if GPO_FILE.exists():
-        # havora-identity entfernt die GPO „Havora Netzlaufwerke“
-        GPO_FILE.unlink()
-        steps.append("Netzlaufwerke (GPO) entfernt")
+    if gpo_empty():
+        # havora-identity (>= 0.40.1) lässt die GPO „Havora Netzlaufwerke“ mit
+        # Löschelementen für die bisherigen Buchstaben bis zum Ende der Frist
+        # stehen und löscht sie dann; die Datei bleibt (leere Laufwerksliste)
+        steps.append("Netzlaufwerke (GPO): nur noch Löschelemente bis zum Ende der Frist")
     return steps
 
 
@@ -941,7 +964,7 @@ def sync(conf, runner=run, owner=None, password=None):
         if ensure_group(name, runner):
             report["groups_created"].append(name)
     report["shares_created"], report["orphans"] = ensure_datasets(conf, runner, owner)
-    report["gpo_removed"] = gpo_cleanup(conf)
+    report["gpo_emptied"] = gpo_cleanup(conf)
     if report["groups_created"] and drive_shares(conf):
         # Laufwerke mit eben angelegten Gruppen hat der GPO-Abgleich von
         # havora-identity übersprungen: gleich nachholen statt in 15 min

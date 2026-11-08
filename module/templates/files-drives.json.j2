@@ -4,7 +4,7 @@
     Kerberos-SPN des Mitgliedsservers, auch ohne DNS-Suffix über WireGuard)
     für die Mitglieder von group und read_group.
     Nur gerendert, solange eine Freigabe ein Laufwerk hat (module.yaml:
-    when); ohne Laufwerke löscht der Abgleich die Datei. -#}
+    when); ohne Laufwerke setzt der Abgleich "drives": [] (gpo_cleanup). -#}
 {%- set files = config.files -%}
 {%- set host = (files.netbios_name ~ "." ~ config.identity.realm) | lower -%}
 {%- set drives = [] -%}

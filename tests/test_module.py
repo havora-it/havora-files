@@ -788,14 +788,25 @@ def test_bin_suggest():
 def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
     gpo = hf.GPO_FILE
     gpo.parent.mkdir(parents=True)
-    gpo.write_text("{}")
+    definition = {"name": "Havora Netzlaufwerke", "module": "files", "policies": [],
+                  "drives": [{"letter": "Z", "path": "\\\\files\\Daten", "groups": ["Freigabe Daten"]}]}
+    gpo.write_text(json.dumps(definition))
     conf = conf_json(DRIVES)
     assert hf.drive_shares(conf) == conf["shares"][:2]
-    # Laufwerke vorhanden: Datei bleibt
-    assert hf.gpo_cleanup(conf) is False and gpo.exists()
-    # keine Laufwerke mehr: Datei weg (havora-identity entfernt die GPO)
-    assert hf.gpo_cleanup(conf_json()) is True and not gpo.exists()
+    # Laufwerke vorhanden: Datei bleibt unverändert
+    assert hf.gpo_cleanup(conf) is False and json.loads(gpo.read_text()) == definition
+    # keine Laufwerke mehr: Definition bleibt mit "drives": [] (havora-identity >= 0.40.1
+    # löscht frühere Buchstaben dann noch 90 Tage), Rest unverändert, root 0644
+    assert hf.gpo_cleanup(conf_json()) is True
+    assert json.loads(gpo.read_text()) == dict(definition, drives=[])
+    assert gpo.stat().st_mode & 0o777 == 0o644 and not gpo.is_symlink()
     assert hf.gpo_cleanup(conf_json()) is False
+    # keine Datei: nichts anlegen
+    gpo.unlink()
+    assert hf.gpo_cleanup(conf_json()) is False and not gpo.exists()
+    # unlesbare Datei: unverändert lassen (apply schreibt sie neu)
+    gpo.write_text("kaputt")
+    assert hf.gpo_cleanup(conf_json()) is False and gpo.read_text() == "kaputt"
     # Abgleich legt Gruppen an und es gibt Laufwerke: GPO-Abgleich sofort
     fake = Fake([
         (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
@@ -813,11 +824,19 @@ def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
     assert fake.has("systemctl", "start", "--no-block", hf.GPO_UNIT) and report["gpo_sync"]
 
 
-def test_leave_removes_gpo(env, tmp_path):
+def test_leave_empties_gpo(env, tmp_path):
+    """Abschalten: Definition bleibt mit "drives": [] (havora-identity >= 0.40.1 lässt die GPO
+    mit Löschelementen bis zum Ende der Frist stehen und löscht sie dann), wird nicht gelöscht."""
     hf.GPO_FILE.parent.mkdir(parents=True)
-    hf.GPO_FILE.write_text("{}")
+    definition = {"name": "Havora Netzlaufwerke", "module": "files", "policies": [],
+                  "drives": [{"letter": "Z", "path": "\\\\files\\Daten", "groups": ["Freigabe Daten"]}]}
+    hf.GPO_FILE.write_text(json.dumps(definition))
     steps = hf.leave(conf_json(DRIVES), Fake())
-    assert not hf.GPO_FILE.exists() and steps[-1] == "Netzlaufwerke (GPO) entfernt"
+    assert json.loads(hf.GPO_FILE.read_text()) == dict(definition, drives=[])
+    assert steps[-1] == "Netzlaufwerke (GPO): nur noch Löschelemente bis zum Ende der Frist"
+    # schon leer bzw. keine Datei: kein Schritt
+    steps = hf.leave(conf_json(DRIVES), Fake())
+    assert not any("Netzlaufwerke" in s for s in steps)
 
 
 # --- Angriffe über Symlinks (havora.safefs): scan und sync laufen als root

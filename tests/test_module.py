@@ -788,14 +788,25 @@ def test_bin_suggest():
 def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
     gpo = hf.GPO_FILE
     gpo.parent.mkdir(parents=True)
-    gpo.write_text("{}")
+    definition = {"name": "Havora Netzlaufwerke", "module": "files", "policies": [],
+                  "drives": [{"letter": "Z", "path": "\\\\files\\Daten", "groups": ["Freigabe Daten"]}]}
+    gpo.write_text(json.dumps(definition))
     conf = conf_json(DRIVES)
     assert hf.drive_shares(conf) == conf["shares"][:2]
-    # Laufwerke vorhanden: Datei bleibt
-    assert hf.gpo_cleanup(conf) is False and gpo.exists()
-    # keine Laufwerke mehr: Datei weg (havora-identity entfernt die GPO)
-    assert hf.gpo_cleanup(conf_json()) is True and not gpo.exists()
+    # Laufwerke vorhanden: Datei bleibt unverändert
+    assert hf.gpo_cleanup(conf) is False and json.loads(gpo.read_text()) == definition
+    # keine Laufwerke mehr: Definition bleibt mit "drives": [] (havora-identity >= 0.40.0
+    # löscht frühere Buchstaben dann noch 90 Tage), Rest unverändert, root 0644
+    assert hf.gpo_cleanup(conf_json()) is True
+    assert json.loads(gpo.read_text()) == dict(definition, drives=[])
+    assert gpo.stat().st_mode & 0o777 == 0o644 and not gpo.is_symlink()
     assert hf.gpo_cleanup(conf_json()) is False
+    # keine Datei: nichts anlegen
+    gpo.unlink()
+    assert hf.gpo_cleanup(conf_json()) is False and not gpo.exists()
+    # unlesbare Datei: unverändert lassen (apply schreibt sie neu)
+    gpo.write_text("kaputt")
+    assert hf.gpo_cleanup(conf_json()) is False and gpo.read_text() == "kaputt"
     # Abgleich legt Gruppen an und es gibt Laufwerke: GPO-Abgleich sofort
     fake = Fake([
         (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,

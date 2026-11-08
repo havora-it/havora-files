@@ -1,3 +1,15 @@
+havora-files (0.5.0) unstable; urgency=medium
+
+  * Netzlaufwerke: Hat keine Freigabe mehr ein Laufwerk, löscht der Abgleich
+    /etc/havora/gpo.d/files-drives.json nicht mehr, sondern setzt
+    "drives": []. havora-identity (ab 0.40.0, Entscheidung Thorsten
+    2026-11-08) schreibt dann noch 90 Tage Löschelemente für die früheren
+    Buchstaben, statt die GPO samt Löschelementen zu entfernen. Gelöscht
+    wird die Datei nur noch beim Abschalten (bin/leave). Ergebnisfeld
+    gpo_removed heißt jetzt gpo_emptied.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 14:00:00 +0100
+
 havora-files (0.4.0) unstable; urgency=medium
 
   * Zustand des Dateiservers (state.json, scan.json, join.json, acl.json)

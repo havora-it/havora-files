@@ -101,8 +101,10 @@ havora\-identity (0.36.0 oder neuer) legt daraus die GPO
 mit Zielgruppenadressierung auf Gruppe und Lesegruppe. Fehlt eine Gruppe
 noch, überspringt havora\-identity dieses Laufwerk, bis der Abgleich sie
 angelegt hat (er stößt den GPO\-Abgleich dann sofort an). Hat keine Freigabe
-mehr ein Laufwerk bzw. ist das Modul abgeschaltet, löscht havora\-files die
-Datei, und havora\-identity entfernt die GPO. Prüfen:
+mehr ein Laufwerk, bleibt die Datei mit leerer Laufwerksliste stehen:
+havora\-identity (0.40.0 oder neuer) löscht die früheren Buchstaben dann
+noch 90 Tage bei den Clients. Ist das Modul abgeschaltet, löscht
+havora\-files die Datei, und havora\-identity entfernt die GPO. Prüfen:
 .BR "/usr/share/havora/modules/identity/scripts/gpo list" .
 .SH MODUL EINSCHALTEN
 .B havora module enable files

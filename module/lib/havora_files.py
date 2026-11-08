@@ -66,7 +66,7 @@ JOIN_ACES = [
 RESERVED_SHARES = {"scan", "homes", "global", "printers", "ipc$", "print$"}
 # Netzlaufwerke per GPO von havora-identity (>= 0.36.0, Pfad-Unit auf gpo.d);
 # Datei aus templates/files-drives.json.j2, solange eine Freigabe ein
-# Laufwerk hat
+# Laufwerk hat; danach mit "drives": [] (gpo_cleanup), weg erst mit leave
 GPO_FILE = Path(os.environ.get("HAVORA_FILES_GPO_FILE", "/etc/havora/gpo.d/files-drives.json"))
 GPO_UNIT = "havora-identity-gpo.service"
 # Laufwerksbuchstaben für Vorschläge: ab Z: abwärts, A–C nie
@@ -372,13 +372,29 @@ def drive_shares(conf):
 
 
 def gpo_cleanup(conf, path=None):
-    """Keine Freigabe mehr mit Laufwerk: Definition löschen (havora-identity
-    entfernt dann die GPO). apply schreibt sie nur, solange es Laufwerke
-    gibt (module.yaml: when) und entfernt sie selbst nicht. True: gelöscht."""
+    """Keine Freigabe mehr mit Laufwerk: Definition mit "drives": [] stehen
+    lassen statt sie zu löschen. havora-identity (>= 0.40.0) schreibt dann
+    noch 90 Tage Löschelemente für die früheren Buchstaben, damit verbundene
+    Laufwerke auch bei den Clients verschwinden; ohne Definition löschte es
+    die GPO samt Löschelementen. apply schreibt die Datei nur, solange es
+    Laufwerke gibt (module.yaml: when), und entfernt sie selbst nicht; ganz
+    weg ist sie erst mit bin/leave. True: geleert."""
     path = Path(path or GPO_FILE)
     if drive_shares(conf) or not path.exists():
         return False
-    path.unlink()
+    try:
+        definition = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(definition, dict) or not definition.get("drives"):
+        return False
+    definition["drives"] = []
+    # /etc/havora/gpo.d gehört root: atomar über eine Temp-Datei daneben
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    with open(tmp, "x") as f:
+        f.write(json.dumps(definition, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
     return True
 
 
@@ -941,7 +957,7 @@ def sync(conf, runner=run, owner=None, password=None):
         if ensure_group(name, runner):
             report["groups_created"].append(name)
     report["shares_created"], report["orphans"] = ensure_datasets(conf, runner, owner)
-    report["gpo_removed"] = gpo_cleanup(conf)
+    report["gpo_emptied"] = gpo_cleanup(conf)
     if report["groups_created"] and drive_shares(conf):
         # Laufwerke mit eben angelegten Gruppen hat der GPO-Abgleich von
         # havora-identity übersprungen: gleich nachholen statt in 15 min

@@ -434,7 +434,8 @@ def env(tmp_path, monkeypatch):
         (home / "shares" / name).mkdir(parents=True)
     (home / "join.env").write_text("HAVORA_JOIN_USER=havora-files-join\nHAVORA_JOIN_PASSWORD=geheim-join\n")
     monkeypatch.setattr(hf, "HOME", home)
-    monkeypatch.setattr(hf, "STATE_DIR", home / ".sync")
+    monkeypatch.setattr(hf, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(hf, "OLD_STATE", home / ".sync")
     monkeypatch.setattr(hf, "ADDRESS_STATE", tmp_path / "address.json")
     monkeypatch.setattr(hf, "user_env", lambda: ["XDG_RUNTIME_DIR=/run/user/999"])
     monkeypatch.setenv("HAVORA_FILES_UNIT_STATE", "active")
@@ -490,12 +491,12 @@ def test_sync_first_run_joins(env):
     assert not [c for c in fake.calls if any("geheim-join" in a for a in c)]
     assert fake.envs[fake.calls.index(joins[0])]["PASSWD"] == "geheim-join"
     assert report["join_account"][0] == "Konto havora-files-join angelegt"
-    assert oct((env / ".sync" / "join.json").stat().st_mode & 0o777) == "0o600"
+    assert oct((hf.STATE_DIR / "join.json").stat().st_mode & 0o777) == "0o600"
     assert fake.has("touch", hf.MARKER) and fake.has("restart", hf.UNIT)
     acl = fake.has("setfacl", "/srv/shares/Projekte")[0]
     assert "g:101106:rwx,d:g:101106:rwx,g:100512:rwx,d:g:100512:rwx,g:101107:rx,d:g:101107:rx" in acl[-2]
     assert report["dns"] is True and report["snapshots_visible"] is None
-    saved = json.loads((env / ".sync" / "acl.json").read_text())
+    saved = json.loads((hf.STATE_DIR / "acl.json").read_text())
     assert saved["Projekte"] == [[100512, "rwx"], [101106, "rwx"], [101107, "rx"]]
     # Durchgang auf dem Mountpunkt der Freigaben für alle Gruppen
     assert fake.has("setfacl", "-m", "g:100512:x,g:101105:x,g:101106:x,g:101107:x", "/srv/shares")
@@ -504,10 +505,10 @@ def test_sync_first_run_joins(env):
 
 def test_sync_acl_removes_own_stale_entries(env):
     """Gruppenwechsel: nur selbst gesetzte, nicht mehr geltende Einträge weg."""
-    (env / ".sync").mkdir()
-    (env / ".sync" / "join.json").write_text(json.dumps(
+    hf.STATE_DIR.mkdir(mode=0o700)
+    (hf.STATE_DIR / "join.json").write_text(json.dumps(
         {"password": __import__("hashlib").sha256(b"geheim-join").hexdigest(), "acl": SID}))
-    (env / ".sync" / "acl.json").write_text(json.dumps(
+    (hf.STATE_DIR / "acl.json").write_text(json.dumps(
         {"Projekte": [[100512, "rwx"], [101999, "rwx"], [101107, "rx"]], "Weg": [[1, "rx"]]}))
     fake = Fake([
         (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
@@ -529,7 +530,7 @@ def test_sync_acl_removes_own_stale_entries(env):
     removed = fake.has("setfacl", "-x")
     assert removed == [[*removed[0][:-3], "-x", "g:101999,d:g:101999", "/srv/shares/Projekte"]]
     assert report["acl_removed"] == {"Projekte": [101999]}
-    saved = json.loads((env / ".sync" / "acl.json").read_text())
+    saved = json.loads((hf.STATE_DIR / "acl.json").read_text())
     assert set(saved) == {"Buchhaltung", "Projekte", "/srv/shares"}
 
 

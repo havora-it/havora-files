@@ -13,6 +13,9 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/share/havora/modules/files/bin/address up
 ExecStop=/usr/share/havora/modules/files/bin/address down
+# Zustand (bis 0.3.1 teils unter /srv/hv/files/.sync)
+StateDirectory=havora-files
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

@@ -1,3 +1,21 @@
+havora-files (0.4.0) unstable; urgency=medium
+
+  * Zustand des Dateiservers (state.json, scan.json, join.json, acl.json)
+    zieht aus dem Home des Dienstnutzers (/srv/hv/files/.sync) nach
+    /var/lib/havora-files (root, 0700, StateDirectory der Units sync, scan
+    und address), wo schon address.json liegt; wie bei havora-chat und
+    havora-meet. Lesen und Schreiben über havora.safefs, gelesen werden
+    weiter nur Dateien von root.
+  * Umzug beim ersten Abgleich (bzw. Austritt) nach dem Update: Der alte
+    Zustand wird nur übernommen, wenn .sync root gehört, für andere nicht
+    beschreibbar ist und nur reguläre Dateien von root (ein harter Link,
+    gültiges JSON) enthält; sonst wird er verworfen (der Abgleich prüft
+    Join-Konto und ACLs dann neu). Der alte Ort wird in jedem Fall per
+    Deskriptor entfernt, ohne Symlinks zu folgen.
+  * bin/status liest den Zustand aus /var/lib/havora-files.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 10:00:00 +0100
+
 havora-files (0.3.1) unstable; urgency=medium
 
   * Scan-Eingang (havora-files-scan.timer, root): Dateien wandern über

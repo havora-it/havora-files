@@ -20,6 +20,7 @@ if not Path(hf.CONFIG).exists():
     hf.run(["systemctl", "disable", "--now", *hf.UNITS])
     print("Austritt: nichts zu tun (nie eingerichtet)")
     sys.exit(0)
+hf.migrate()
 try:
     steps = hf.record_leave(hf.read_config())
 except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError, hf.safefs.SafeFsError) as e:

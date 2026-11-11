@@ -10,8 +10,8 @@ ConditionPathIsMountPoint=%h/scan
 
 [Container]
 # Gleiches Image wie der DC (Samba aus trixie-backports mit winbind,
-# smbclient, vfs_shadow_copy2, acl), Reihe 4.24
-Image=registry.havora-it.de/havora-identity/samba:4.24
+# smbclient, vfs_shadow_copy2, acl), Reihe 4.25
+Image=registry.havora-it.de/havora-identity/samba:4.25
 ContainerName=havora-files-samba
 LogDriver=journald
 HostName={{ config.files.netbios_name | lower }}

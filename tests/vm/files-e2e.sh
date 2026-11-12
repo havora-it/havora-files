@@ -6,7 +6,8 @@
 #
 # Aufruf: files-e2e.sh <prüfung> [argumente]
 set -euo pipefail
-addr=10.77.0.2
+# FILES_ADDR: andere Adresse des Dateiservers (z. B. eine LAN-Adresse im Gesamtlauf)
+addr=${FILES_ADDR:-10.77.0.2}
 realm=$(python3 -c 'import json; print(json.load(open("/etc/havora/files.json"))["realm"])')
 pwfile=/root/files-e2e-pw
 as_files="runuser -u hv-files -- env XDG_RUNTIME_DIR=/run/user/$(id -u hv-files) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u hv-files)/bus"
@@ -26,7 +27,8 @@ case $1 in
 prepare)
 	# smbclient für die Prüfungen; AD-Nutzer e2e-fritz (Projekte),
 	# e2e-gabi (nicht in Projekte)
-	DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends smbclient >/dev/null
+	# unattended-upgrades kann dpkg gerade sperren (Volllauf 2026-11-12): warten statt scheitern
+	DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -qq -y --no-install-recommends smbclient >/dev/null
 	[ -s "$pwfile" ] || { echo "Aa1$(head -c 18 /dev/urandom | base64 | tr -dc A-Za-z0-9)" >"$pwfile"; chmod 600 "$pwfile"; }
 	for u in e2e-fritz e2e-gabi; do
 		samba-tool user show "$u" >/dev/null 2>&1 || samba-tool user add "$u" "$(pw)" >/dev/null

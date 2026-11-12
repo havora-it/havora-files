@@ -20,7 +20,7 @@
 #   SKIP_SETUP=1: VM aus einem früheren Lauf (--keep) weiterverwenden
 #   QUICK=1: nach Beitritt und Freigaben per Befehl gleich zu disable/enable
 #     (ohne Rechte-, Snapshot-, Scan-, Netz- und Neustartprüfungen)
-#   <eingabe>/samba-image.tar (optional): Image havora-identity/samba:4.24
+#   <eingabe>/samba-image.tar (optional): Image havora-identity/samba:4.25
 #     für hv-files laden (podman save), Container neu starten
 set -u
 input=$(cd "$1" && pwd)

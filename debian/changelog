@@ -1,3 +1,10 @@
+havora-files (0.6.0) unstable; urgency=medium
+
+  * Samba-Image auf Reihe 4.25 (havora-identity/samba:4.25, eigener Bau
+    des Debian-Pakets, ADR 0017 Nachtrag); dasselbe Image wie der DC.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 11 Nov 2026 14:00:00 +0100
+
 havora-files (0.5.0) unstable; urgency=medium
 
   * Netzlaufwerke: Hat keine Freigabe mehr ein Laufwerk, löscht der Abgleich

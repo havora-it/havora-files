@@ -41,6 +41,8 @@ USER = "hv-files"
 CONTAINER = "havora-files-samba"
 UNIT = f"{CONTAINER}.service"
 MARKER = "/var/lib/samba/havora-joined"
+# Name des DC im AD-DNS (havora-identity: samba-tool domain provision --host-name=dc)
+DC_HOST = "dc"
 # Beitritt mit eigenem Dienstkonto (Entscheidung Thorsten 2026-11-02): darf
 # nur Computerobjekte in OU=Server,OU=Havora-System anlegen und zurücksetzen
 JOIN_ACCOUNT = "havora-files-join"
@@ -817,13 +819,24 @@ def join(runner=run, join_env=None):
 
 
 def ensure_dns(conf, runner=run):
-    """A-Eintrag <netbios_name>.<realm> → files.address im AD-DNS."""
+    """A-Eintrag <netbios_name>.<realm> → files.address im AD-DNS.
+    Rückgabe (eingetragen, Fehlertext oder None).
+
+    Ziel ist per -S der DC über seinen Namen (havora-identity provisioniert
+    ihn als dc.<realm>): Ohne -S schickt net ab Samba 4.25 die Aktualisierung
+    an die erste Adresse aus der NS-Antwort, bei Dualstack die IPv6 des DC,
+    auf der er nicht lauscht (AD intern nur IPv4) → „connection refused“.
+    Mit dem Namen löst net selbst auf; eine IP-Adresse statt des Namens geht
+    nicht, die signierte Aktualisierung (GSS-TSIG) braucht DNS/<name>."""
     fqdn = f"{conf['netbios_name'].lower()}.{conf['realm']}"
     found = podman_exec(["getent", "ahostsv4", fqdn], runner)
     if conf["address"] in found.stdout.split():
-        return True
-    done = podman_exec(["net", "ads", "dns", "register", "-P", fqdn, conf["address"]], runner)
-    return done.returncode == 0
+        return True, None
+    done = podman_exec(["net", "ads", "dns", "register", "-P", "-S", f"{DC_HOST}.{conf['realm']}",
+                        fqdn, conf["address"]], runner)
+    if done.returncode == 0:
+        return True, None
+    return False, " ".join((done.stderr or done.stdout or f"rc {done.returncode}").split())[-300:]
 
 
 def group_gid(name, runner=run):
@@ -976,7 +989,9 @@ def sync(conf, runner=run, owner=None, password=None):
         join(runner)
         report["joined_now"] = True
     report["joined"] = True
-    report["dns"] = ensure_dns(conf, runner)
+    report["dns"], dns_error = ensure_dns(conf, runner)
+    if dns_error:
+        report["dns_error"] = dns_error
     acl_path = STATE_DIR / "acl.json"
     previous = read_json(acl_path) or {}
     current = {}
@@ -1024,7 +1039,8 @@ def status_lines(conf, state, unit, addresses, snapshot_names, scan, t):
         if state.get("ok") and not state.get("joined"):
             problems.append("nicht in der Domäne")
         if state.get("dns") is False:
-            warnings.append("DNS-Eintrag fehlt")
+            reason = f" ({state['dns_error']})" if state.get("dns_error") else ""
+            warnings.append(f"DNS-Eintrag fehlt{reason}")
         if state.get("orphans"):
             warnings.append(f"nicht mehr freigegeben, Daten bleiben: {', '.join(state['orphans'])}")
     names = ", ".join(s["name"] for s in conf["shares"]) or "keine"

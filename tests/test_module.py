@@ -579,9 +579,27 @@ def test_sync_joined_registers_dns_and_checks_snapshots(env):
     ])
     report = hf.sync(conf_json(), fake, owner=OWNER)
     assert not fake.has("net", "ads", "join") and not fake.has("zfs", "create")
-    assert fake.has("net", "ads", "dns", "register", "-P", "files.ad.muster.de", "10.77.0.2")
+    register = fake.has("net", "ads", "dns", "register")
+    # Samba 4.25: Ziel per -S als Name des DC (nicht die erste Adresse der
+    # NS-Antwort, bei Dualstack die IPv6, auf der der DC nicht lauscht)
+    assert register
+    assert register[0][register[0].index("register"):] == [
+        "register", "-P", "-S", "dc.ad.muster.de", "files.ad.muster.de", "10.77.0.2"]
+    assert report["dns"] is True and "dns_error" not in report
     assert fake.has("ls", "-d", "/srv/shares/Buchhaltung/.zfs/snapshot/zfs-auto-snap_hourly-2026-11-05-0800")
     assert report["snapshots_visible"] is False
+
+
+def test_ensure_dns_present_skips_register(env):
+    fake = Fake([(["*", "getent"], 0, "10.77.0.2       STREAM files.ad.muster.de\n")])
+    assert hf.ensure_dns(conf_json(), fake) == (True, None)
+    assert not fake.has("net", "ads", "dns")
+
+
+def test_ensure_dns_failure_keeps_reason(env):
+    fake = Fake([(["*", "getent"], 2, ""), (["*", "net"], 255, "DNS update failed!\n")])
+    ok, error = hf.ensure_dns(conf_json(), fake)
+    assert ok is False and error == "DNS update failed!"
 
 
 def test_sync_container_inactive(env, monkeypatch):
@@ -619,10 +637,11 @@ def test_status_problems():
     assert out[2].startswith('1 "Dateiserver Scan-Eingang" waiting=3 3 Dateien warten seit über 30 min')
     # alter Snapshot, unsichtbar, verwaiste Freigabe, kein dms
     state = {"time": stamp(T0 - 600), "ok": True, "joined": True, "dns": False, "orphans": ["Alt"],
-             "snapshots_visible": False}
+             "dns_error": "DNS update failed!", "snapshots_visible": False}
     out = hf.status_lines(conf_json(dms=False), state, "active", {"10.77.0.2": "wg0"},
                           ["zfs-auto-snap_hourly-2026-11-04-0900"], (2, 60, None), T0)
-    assert out[0].startswith('1 "Dateiserver"') and "Alt" in out[0] and "DNS" in out[0]
+    assert out[0].startswith('1 "Dateiserver"') and "Alt" in out[0]
+    assert "DNS-Eintrag fehlt (DNS update failed!)" in out[0]
     assert out[1].startswith('2 "Dateiserver Vorgängerversionen"') and "nicht sichtbar" in out[1]
     assert out[2].startswith('1 "Dateiserver Scan-Eingang"') and "ohne havora-dms" in out[2]
 

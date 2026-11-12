@@ -1,3 +1,18 @@
+havora-files (0.6.2) unstable; urgency=medium
+
+  * DNS-Eintrag des Dateiservers mit Samba 4.25: net ads dns register
+    bekommt den DC per -S dc.<realm>. Ohne -S schickt net ab 4.25 die
+    Aktualisierung an die erste Adresse aus der NS-Antwort; hat der DC im
+    AD-DNS auch eine AAAA-Adresse (Server mit IPv6), ist das die IPv6, auf
+    der Samba nicht lauscht (AD intern nur IPv4): „connection refused“,
+    state.json dns: false, Status „DNS-Eintrag fehlt“ (VM-E2E 2026-11-12).
+    Eine IP-Adresse statt des Namens geht nicht (GSS-TSIG braucht
+    DNS/<name>).
+  * Scheitert der Eintrag, steht der Grund in state.json (dns_error) und
+    im Status.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 12 Nov 2026 23:55:00 +0100
+
 havora-files (0.6.1) unstable; urgency=medium
 
   * tests/vm/files-e2e.sh: prepare wartet bis 600 s auf die dpkg-Sperre

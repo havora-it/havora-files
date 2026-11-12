@@ -242,7 +242,7 @@ def test_quadlet():
                    "AutoUpdate=registry", "Volume=%h/shares:/srv/shares:rslave", "ExecReload="):
         assert needed in text, needed
     image = [line for line in text.splitlines() if line.startswith("Image=")][0]
-    assert image.endswith(":4.24") and "latest" not in image
+    assert image.endswith(":4.25") and "latest" not in image
 
 
 # --- Prüfung der Antwortdatei -------------------------------------------------------

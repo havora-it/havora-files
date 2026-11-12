@@ -382,7 +382,7 @@ disable)
 	;;
 enable)
 	# mit --set (ADR 0036; Adresse wie bisher) und ohne Fragen
-	havora module enable files --set files.address=$addr --no-input >/tmp/files-enable.txt 2>&1 ||
+	havora module enable files --set files.address="$addr" --no-input >/tmp/files-enable.txt 2>&1 ||
 		{ tail -5 /tmp/files-enable.txt; exit 1; }
 	for _ in $(seq 60); do
 		systemctl start havora-files-sync.service 2>/dev/null &&

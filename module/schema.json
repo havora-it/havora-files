@@ -89,7 +89,7 @@
           "default": {},
           "description": "Scan-Freigabe \\\\<netbios_name>\\scan für Scanner und Multifunktionsgeräte: lokales Konto <netbios_name>\\scan (nicht im AD, Passwort im Secret files_scan), darf nur diese Freigabe. Fertige Dateien wandern nach einer Minute in den Eingangsordner von havora-dms",
           "properties": {
-            "enabled": {"type": "boolean", "default": false},
+            "enabled": {"description": "Scan-Freigabe einrichten (Konto, Freigabe, Timer für die Übergabe an havora-dms); Standard aus", "type": "boolean", "default": false},
             "min_protocol": {
               "enum": ["SMB2_10", "SMB3_00", "SMB3_11"],
               "default": "SMB2_10",

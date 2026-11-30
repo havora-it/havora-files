@@ -6,7 +6,7 @@ havora-files (0.7.0) unstable; urgency=medium
       und Rechte an directory_ou('servers') (OU=Servers,OU=System,
       OU=Havora bzw. vorher OU=Server,OU=Havora-System);
     - Rechte des Join-Kontos je SID und OU: entsteht die OU neu,
-      bekommt sie sie wieder (Zustand acl_ou in join.json);
+      bekommt sie die Rechte wieder (Zustand acl_ou in join.json);
     - neue Freigabegruppen in directory_ou('groups').
   * Depends: havora-core (>= 0.165.0).
 

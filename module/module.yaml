@@ -35,8 +35,8 @@ datasets:
     properties: {acltype: posix, xattr: sa, "com.sun:auto-snapshot": "false"}
 # identity: AD (Beitritt, Gruppen, DNS), host: Firewall und WireGuard
 requires: [host, identity]
-# Join-Konto (legt bin/sync über havora-samba-exec in OU=Havora-System an,
-# nur mit dem Recht, Computer in OU=Server,OU=Havora-System anzulegen und
+# Join-Konto (legt bin/sync über havora-samba-exec in der OU der Dienstkonten an,
+# nur mit dem Recht, Computer in der OU der Server anzulegen und
 # zurückzusetzen; Entscheidung Thorsten 2026-11-02)
 ad_accounts: [havora-files-join]
 secrets:

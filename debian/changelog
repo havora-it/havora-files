@@ -1,3 +1,17 @@
+havora-files (0.7.0) unstable; urgency=medium
+
+  * Verzeichnis (ADR 0052, Schritt 3): OUs aus havora-core
+    (directory_ou) statt fester Namen, läuft mit altem und neuem Baum:
+    - Join-Konto in directory_ou('service_accounts'), Computerkonto
+      und Rechte an directory_ou('servers') (OU=Servers,OU=System,
+      OU=Havora bzw. vorher OU=Server,OU=Havora-System);
+    - Rechte des Join-Kontos je SID und OU: entsteht die OU neu,
+      bekommt sie sie wieder (Zustand acl_ou in join.json);
+    - neue Freigabegruppen in directory_ou('groups').
+  * Depends: havora-core (>= 0.165.0).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 30 Nov 2026 11:05:00 +0100
+
 havora-files (0.6.3) unstable; urgency=medium
 
   * Schema: 1 Feld ohne description beschrieben (Feldreferenz im

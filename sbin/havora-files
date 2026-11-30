@@ -14,7 +14,7 @@
       Freigabe aus der Antwortdatei entfernen; Dataset und Daten bleiben
 
 Schreibt nur in /var/lib/havora/havora.yaml (zeilengenau, Kommentare
-bleiben); fehlende AD-Gruppen legt der Abgleich (havora-files-sync) an,
+bleiben); fehlende AD-Gruppen legt havora-identity beim apply an,
 Netzlaufwerke verteilt havora-identity per GPO „Havora Netzlaufwerke“.
 """
 import argparse
@@ -155,7 +155,7 @@ def cmd_add(args):
         groups = " bzw. ".join(f"„{g}“" for g in (entry["group"], entry.get("read_group")) if g)
         drive = f" als Laufwerk {entry['drive']}" if entry.get("drive") else ""
         print(f"Freigabe \\\\{host}\\{entry['name']}{drive} für die Mitglieder von {groups}; "
-              "fehlende Gruppen legt der Abgleich leer an (Mitglieder: samba-tool group addmembers)")
+              "fehlende Gruppen legt havora-identity leer an (Mitglieder: samba-tool group addmembers)")
     return code
 
 

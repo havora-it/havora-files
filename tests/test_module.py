@@ -490,14 +490,21 @@ def test_sync_new_tree(env):
     cfg["_directory_layout"] = "havora"
     conf = json.loads(render("files.json.j2", cfg))
     assert conf["server_ou"] == "OU=Servers,OU=System,OU=Havora,DC=ad,DC=muster,DC=de"
-    hf.sync(conf, fake, owner=OWNER)
+    report = hf.sync(conf, fake, owner=OWNER)
     assert fake.has("samba-tool", "user", "add", hf.JOIN_ACCOUNT, "--random-password",
                     "--userou=OU=Service Accounts,OU=System,OU=Havora")
     assert fake.has("samba-tool", "ou", "create", "OU=Servers,OU=System,OU=Havora")
     acls = fake.has("samba-tool", "dsacl", "set",
                     "--objectdn=OU=Servers,OU=System,OU=Havora,DC=ad,DC=muster,DC=de")
     assert len(acls) == len(hf.JOIN_ACES)
-    assert fake.has("samba-tool", "group", "add", "GG Buchhaltung", "--groupou=OU=Groups,OU=Havora")
+    # Gruppen legt havora-identity an (directory.groups), files nie; fehlt
+    # eine, bleiben die Rechte der Freigabe, havora status warnt
+    assert not fake.has("samba-tool", "group", "add")
+    state = {**report, "time": stamp(T0 - 600), "ok": True, "joined": True}
+    assert report["groups_missing"] == ["GG Buchhaltung", "Praktikanten"]
+    assert not fake.has("setfacl", "/srv/shares/Buchhaltung") and not fake.has("setfacl", "/srv/shares/Projekte")
+    text = hf.status_lines(conf, state, "active", {conf["address"]: "wg0"}, [], (0, 0, None), T0)[0]
+    assert "AD-Gruppe fehlt: GG Buchhaltung, Praktikanten" in text and text.startswith('1 "Dateiserver"')
     (join,) = fake.has("net", "ads", "join")
     assert join[-1] == "createcomputer=Havora/System/Servers"
     state = json.loads((hf.STATE_DIR / "join.json").read_text())
@@ -526,7 +533,6 @@ def test_sync_first_run_joins(env):
         ([hf.SAMBA_EXEC, "samba-tool", "user", "show", hf.JOIN_ACCOUNT], 255, "nicht gefunden"),
         ([hf.SAMBA_EXEC, "samba-tool", "ou", "listobjects"], 255, "nicht gefunden"),
         ([hf.SAMBA_EXEC, "samba-tool", "group", "show", "Projekte"], 0, ""),
-        ([hf.SAMBA_EXEC, "samba-tool", "group", "show"], 255, "nicht gefunden"),
         (["zfs", "list", "-H", "-o", "name,quota"], 0,
          "rpool/hv/files/shares\tnone\nrpool/hv/files/shares/Projekte\t50G\nrpool/hv/files/shares/Alt\tnone\n"),
         (["zfs", "list", "-H", "-t", "snapshot"], 0, ""),
@@ -538,7 +544,11 @@ def test_sync_first_run_joins(env):
         (["*", "--group-info=Praktikanten"], 0, "Praktikanten:x:101107:\n"),
     ])
     report = hf.sync(conf_json(), fake, owner=OWNER)
-    assert report["groups_created"] == ["GG Buchhaltung", "Praktikanten"]
+    # Gruppen gibt es (havora-identity): erster Lauf, alle neu gesehen
+    assert report["groups_missing"] == []
+    assert report["groups_new"] == ["GG Buchhaltung", "Projekte", "Praktikanten"]
+    assert json.loads((hf.STATE_DIR / "groups.json").read_text()) == report["groups_new"]
+    assert not fake.has("samba-tool", "group", "add")
     assert report["shares_created"] == ["Buchhaltung"] and report["orphans"] == ["Alt"]
     assert fake.has("zfs", "create", "-o", "quota=200G", "rpool/hv/files/shares/Buchhaltung")
     assert fake.has("zfs", "set", "quota=none", "rpool/hv/files/shares/Projekte")
@@ -895,7 +905,8 @@ def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
     # unlesbare Datei: unverändert lassen (apply schreibt sie neu)
     gpo.write_text("kaputt")
     assert hf.gpo_cleanup(conf_json()) is False and gpo.read_text() == "kaputt"
-    # Abgleich legt Gruppen an und es gibt Laufwerke: GPO-Abgleich sofort
+    # Gruppen neu aufgetaucht (von havora-identity angelegt) und es gibt
+    # Laufwerke: GPO-Abgleich sofort
     fake = Fake([
         (["ip", "-j", "-4", "addr"], 0, ADDR), JOIN_SHOW,
         ([hf.SAMBA_EXEC, "samba-tool", "group", "show"], 255, "nicht gefunden"),
@@ -908,8 +919,16 @@ def test_sync_gpo_cleanup_and_trigger(env, tmp_path):
     for name in ("Daten", "Archiv"):
         (env / "shares" / name).mkdir(parents=True)
     report = hf.sync(conf, fake, owner=OWNER)
-    assert "Freigabe Daten (lesen)" in report["groups_created"]
+    assert "Freigabe Daten (lesen)" in report["groups_missing"]
+    assert not report["groups_new"] and not fake.has("systemctl", "start", "--no-block", hf.GPO_UNIT)
+    fake.answers = [a for a in fake.answers if a[0][2:4] != ["group", "show"]]
+    report = hf.sync(conf, fake, owner=OWNER)
+    assert "Freigabe Daten (lesen)" in report["groups_new"] and not report["groups_missing"]
     assert fake.has("systemctl", "start", "--no-block", hf.GPO_UNIT) and report["gpo_sync"]
+    # nächster Lauf: nichts Neues, kein Anstoß
+    fake.calls.clear()
+    report = hf.sync(conf, fake, owner=OWNER)
+    assert not report["groups_new"] and not fake.has("systemctl", "start", "--no-block", hf.GPO_UNIT)
 
 
 def test_leave_empties_gpo(env, tmp_path):

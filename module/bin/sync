@@ -42,5 +42,5 @@ except (hf.FilesError, OSError, subprocess.SubprocessError, KeyError, ValueError
     print(f"havora-files sync: {e}", file=sys.stderr)
     sys.exit(1)
 hf.write_json(hf.STATE_DIR / "state.json", {"time": stamp, "ok": True, **report})
-print(f"Abgleich OK: {report['address']}; Gruppen neu: {', '.join(report['groups_created']) or 'keine'}; "
+print(f"Abgleich OK: {report['address']}; Gruppen fehlen: {', '.join(report['groups_missing']) or 'keine'}; "
       f"Freigaben neu: {', '.join(report['shares_created']) or 'keine'}")

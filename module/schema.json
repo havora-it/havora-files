@@ -57,11 +57,11 @@
               },
               "group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
-                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder), Standard „Freigabe <Name>“; fehlt sie, legt der Abgleich sie leer an. Beim Wechsel entfernt der Abgleich die Rechte der alten Gruppe, die er selbst gesetzt hat"
+                "description": "AD-Gruppe mit Lese- und Schreibrecht (auch verschachtelte Mitglieder), Standard „Freigabe <Name>“; fehlt sie, legt havora-identity sie leer an (OU=Groups,OU=Havora). Beim Wechsel entfernt der Abgleich die Rechte der alten Gruppe, die er selbst gesetzt hat"
               },
               "read_group": {
                 "allOf": [{"$ref": "#/$defs/files_ad_group"}],
-                "description": "optional: AD-Gruppe nur mit Leserecht, üblich „Freigabe <Name> (lesen)“; fehlt sie, legt der Abgleich sie leer an"
+                "description": "optional: AD-Gruppe nur mit Leserecht, üblich „Freigabe <Name> (lesen)“; fehlt sie, legt havora-identity sie leer an (OU=Groups,OU=Havora)"
               },
               "drive": {
                 "type": "string",

@@ -708,16 +708,10 @@ def computer_ou_path(conf):
     return "/".join(p.split("=", 1)[1] for p in reversed(computer_ou(conf).split(",")))
 
 
-def ensure_group(name, runner=run, group_ou=None):
-    """AD-Gruppe anlegen, falls sie fehlt; True, wenn neu. group_ou: DN der
-    OU für neue Gruppen (havora-core directory_ou('groups')), sonst der
-    Standardcontainer der Domäne."""
-    if samba(["samba-tool", "group", "show", name], runner, check=False).returncode == 0:
-        return False
-    where = [f"--groupou={relative_dn(group_ou)}"] if group_ou else []
-    samba(["samba-tool", "group", "add", name, *where,
-           "--description=Havora: Freigabe auf dem Dateiserver (havora-files)"], runner)
-    return True
+def group_exists(name, runner=run):
+    """AD-Gruppe vorhanden? Anlegen ist Sache von havora-identity (module.yaml
+    directory.groups, ADR 0052); files legt keine Gruppen mehr an."""
+    return samba(["samba-tool", "group", "show", name], runner, check=False).returncode == 0
 
 
 def share_groups(conf):
@@ -999,19 +993,25 @@ def record_leave(conf, runner=run):
 
 
 def sync(conf, runner=run, owner=None, password=None):
-    report = {"address": address_up(conf, runner), "groups_created": [], "shares_created": [],
+    report = {"address": address_up(conf, runner), "groups_new": [], "groups_missing": [], "shares_created": [],
               "orphans": [], "joined": False, "dns": None, "snapshots_visible": None, "acl_removed": {}}
     if password is None:
         password = read_env(HOME / "join.env")["HAVORA_JOIN_PASSWORD"]
     report["join_account"] = ensure_join_account(conf, password, runner)
-    for name in share_groups(conf):
-        if ensure_group(name, runner, conf.get("group_ou")):
-            report["groups_created"].append(name)
+    # Freigabegruppen legt havora-identity an (directory.groups); hier nur
+    # prüfen. Neu aufgetauchte merkt sich der Abgleich in groups.json.
+    names = share_groups(conf)
+    missing = [name for name in names if not group_exists(name, runner)]
+    known = read_json(STATE_DIR / "groups.json") or []
+    present = [name for name in names if name not in missing]
+    report["groups_new"] = [name for name in present if name not in known]
+    report["groups_missing"] = missing
+    write_json(STATE_DIR / "groups.json", present)
     report["shares_created"], report["orphans"] = ensure_datasets(conf, runner, owner)
     report["gpo_emptied"] = gpo_cleanup(conf)
-    if report["groups_created"] and drive_shares(conf):
-        # Laufwerke mit eben angelegten Gruppen hat der GPO-Abgleich von
-        # havora-identity übersprungen: gleich nachholen statt in 15 min
+    if report["groups_new"] and drive_shares(conf):
+        # Laufwerke mit eben aufgetauchten Gruppen hat der GPO-Abgleich von
+        # havora-identity womöglich übersprungen: gleich nachholen statt in 15 min
         runner(["systemctl", "start", "--no-block", GPO_UNIT])
         report["gpo_sync"] = True
     if unit_state(runner) != "active":
@@ -1027,6 +1027,10 @@ def sync(conf, runner=run, owner=None, password=None):
     previous = read_json(acl_path) or {}
     current = {}
     for share in conf["shares"]:
+        if {share["group"], share.get("read_group")} & set(missing):
+            # Gruppe fehlt noch: Rechte bleiben, wie sie sind (nächster Lauf)
+            current[share["name"]] = previous.get(share["name"], [])
+            continue
         current[share["name"]], removed = share_acl(share, conf["admin_group"], previous.get(share["name"], ()),
                                                     runner)
         if removed:
@@ -1074,6 +1078,9 @@ def status_lines(conf, state, unit, addresses, snapshot_names, scan, t):
             warnings.append(f"DNS-Eintrag fehlt{reason}")
         if state.get("orphans"):
             warnings.append(f"nicht mehr freigegeben, Daten bleiben: {', '.join(state['orphans'])}")
+        if state.get("groups_missing"):
+            warnings.append(f"AD-Gruppe fehlt: {', '.join(state['groups_missing'])} (legt havora-identity an, sofort: "
+                            "systemctl start havora-identity-directory; Rechte der Freigabe bis dahin unverändert)")
     names = ", ".join(s["name"] for s in conf["shares"]) or "keine"
     fqdn = f"\\\\{conf['netbios_name']}"
     text = "; ".join(problems + warnings) or f"in der Domäne, {fqdn} ({conf['address']}), Freigaben: {names}"

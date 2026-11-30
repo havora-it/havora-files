@@ -1,3 +1,16 @@
+havora-files (0.8.0) unstable; urgency=medium
+
+  * Verzeichnis (ADR 0052): Freigabegruppen (files.shares[].group und
+    .read_group) über directory.groups in module.yaml; havora-identity legt
+    sie an (OU=Groups,OU=Havora, Kennzeichen havora:files, ohne
+    Startmitglieder wie bisher). Der Abgleich legt keine Gruppen mehr an,
+    prüft nur: Fehlt eine, bleiben die Rechte der Freigabe unverändert und
+    havora status warnt. Taucht eine Gruppe neu auf, stößt er den
+    GPO-Abgleich an (groups.json). Benötigt havora-core 0.166.0 und
+    havora-identity 0.55.0.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 30 Nov 2026 20:00:00 +0100
+
 havora-files (0.7.0) unstable; urgency=medium
 
   * Verzeichnis (ADR 0052, Schritt 3): OUs aus havora-core

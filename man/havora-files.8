@@ -77,8 +77,8 @@ legt kein Netzlaufwerk an.
 .B \-\-set
 .IR feld = wert
 (group, read_group, drive, quota, description) wirkt wie die Optionen.
-Fehlende AD\-Gruppen legt der Abgleich
-.RB ( havora\-files\-sync )
+Fehlende AD\-Gruppen legt havora\-identity beim
+.B havora apply
 leer an; Mitglieder trägt der Admin ein (z.\~B.
 .BR "samba-tool group addmembers" ).
 .TP
@@ -99,8 +99,8 @@ havora\-identity (0.36.0 oder neuer) legt daraus die GPO
 .RI \e\e netbios_name . realm \e name
 (voller DNS\-Name wie im AD\-DNS und im Kerberos\-SPN des Mitgliedsservers)
 mit Zielgruppenadressierung auf Gruppe und Lesegruppe. Fehlt eine Gruppe
-noch, überspringt havora\-identity dieses Laufwerk, bis der Abgleich sie
-angelegt hat (er stößt den GPO\-Abgleich dann sofort an). Hat keine Freigabe
+noch, überspringt havora\-identity dieses Laufwerk, bis es sie angelegt
+hat (der Abgleich stößt den GPO\-Abgleich dann sofort an). Hat keine Freigabe
 mehr ein Laufwerk, bleibt die Datei mit leerer Laufwerksliste stehen:
 havora\-identity (0.40.1 oder neuer) löscht die früheren Buchstaben dann
 während einer Frist von 90 Tagen bei den Clients und entfernt die GPO

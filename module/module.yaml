@@ -39,6 +39,20 @@ requires: [host, identity]
 # nur mit dem Recht, Computer in der OU der Server anzulegen und
 # zurückzusetzen; Entscheidung Thorsten 2026-11-02)
 ad_accounts: [havora-files-join]
+# Freigabegruppen (ADR 0052, havora-core >= 0.166.0): legt havora-identity
+# an (OU=Groups,OU=Havora, Kennzeichen havora:files), leer wie bisher;
+# bestehende bleiben, wo sie sind. Systemgruppen (etwa Domain Users) und
+# fehlende Lesegruppen überspringt havora-core. bin/sync prüft nur noch.
+directory:
+  groups:
+    - name: {config: "files.shares[].group"}
+      kind: access
+      description: "Havora: Freigabe auf dem Dateiserver (havora-files)"
+      initial_members: none
+    - name: {config: "files.shares[].read_group"}
+      kind: access
+      description: "Havora: Freigabe auf dem Dateiserver, nur lesen (havora-files)"
+      initial_members: none
 secrets:
   # Passwort des Join-Kontos havora-files-join
   - {name: files_join, type: password}

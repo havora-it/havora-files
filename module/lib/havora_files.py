@@ -44,13 +44,15 @@ MARKER = "/var/lib/samba/havora-joined"
 # Name des DC im AD-DNS (havora-identity: samba-tool domain provision --host-name=dc)
 DC_HOST = "dc"
 # Beitritt mit eigenem Dienstkonto (Entscheidung Thorsten 2026-11-02): darf
-# nur Computerobjekte in OU=Server,OU=Havora-System anlegen und zurücksetzen
+# nur Computerobjekte in der OU der Server anlegen und zurücksetzen
 JOIN_ACCOUNT = "havora-files-join"
 SERVICE_GROUP = "havora-service-accounts"
-SYSTEM_OU = "Havora-System"
-COMPUTER_OU = f"OU=Server,OU={SYSTEM_OU}"
-# net ads join createcomputer=: von oben nach unten, ohne RDN-Kürzel
-COMPUTER_OU_PATH = f"{SYSTEM_OU}/Server"
+# OUs ohne Domänenteil, wenn files.json sie nicht nennt (havora-core < 0.165.0).
+# Sonst kommen sie aus havora-core (directory_ou, ADR 0052) und folgen dem
+# Baum, den havora-identity meldet: OU=Server,OU=Havora-System bzw.
+# OU=Servers,OU=System,OU=Havora.
+LEGACY_SERVICE_OU = "OU=Havora-System"
+LEGACY_COMPUTER_OU = "OU=Server,OU=Havora-System"
 COMPUTER_CLASS = "bf967a86-0de6-11d0-a285-00aa003049e2"
 # Delegierte Rechte an der OU (SDDL, {sid} = Join-Konto): Computerobjekte
 # anlegen (nicht löschen); an Computern darin (vererbt, nur Klasse computer)
@@ -686,12 +688,35 @@ def samba(args, runner=run, check=True):
     return runner([SAMBA_EXEC, *args], timeout=120, check=check)
 
 
-def ensure_group(name, runner=run):
-    """AD-Gruppe anlegen, falls sie fehlt; True, wenn neu."""
+def relative_dn(dn):
+    """DN ohne den Domänenteil (DC=…), wie samba-tool --userou/--groupou und ou create ihn erwarten."""
+    return ",".join(p for p in dn.split(",") if not p.strip().upper().startswith("DC="))
+
+
+def service_ou(conf):
+    """OU der Dienstkonten ohne Domänenteil."""
+    return relative_dn(conf["service_ou"]) if conf.get("service_ou") else LEGACY_SERVICE_OU
+
+
+def computer_ou(conf):
+    """OU der Server (Computerkonto des Dateiservers) ohne Domänenteil."""
+    return relative_dn(conf["server_ou"]) if conf.get("server_ou") else LEGACY_COMPUTER_OU
+
+
+def computer_ou_path(conf):
+    """OU der Server für net ads join createcomputer=: von oben nach unten, ohne RDN-Kürzel."""
+    return "/".join(p.split("=", 1)[1] for p in reversed(computer_ou(conf).split(",")))
+
+
+def ensure_group(name, runner=run, group_ou=None):
+    """AD-Gruppe anlegen, falls sie fehlt; True, wenn neu. group_ou: DN der
+    OU für neue Gruppen (havora-core directory_ou('groups')), sonst der
+    Standardcontainer der Domäne."""
     if samba(["samba-tool", "group", "show", name], runner, check=False).returncode == 0:
         return False
-    samba(["samba-tool", "group", "add", name, "--description=Havora: Freigabe auf dem Dateiserver (havora-files)"],
-          runner)
+    where = [f"--groupou={relative_dn(group_ou)}"] if group_ou else []
+    samba(["samba-tool", "group", "add", name, *where,
+           "--description=Havora: Freigabe auf dem Dateiserver (havora-files)"], runner)
     return True
 
 
@@ -757,20 +782,23 @@ def account_sid(name, runner=run):
 
 
 def ensure_join_account(conf, password, runner=run, state_path=None):
-    """Join-Konto havora-files-join in OU=Havora-System (ad_accounts in
+    """Join-Konto havora-files-join in der OU der Dienstkonten (ad_accounts in
     module.yaml), Passwort aus dem Secret files_join, läuft nicht ab, in
     havora-service-accounts (keine Anmeldung an Diensten). Rechte: nur an der
-    OU OU=Server,OU=Havora-System (JOIN_ACES). Alles über havora-samba-exec
-    direkt auf sam.ldb des DC (root), ohne Passwort eines Domänen-Admins.
-    Passwort und Rechte nur bei Änderung (Prüfwert bzw. SID in join.json,
-    0600). Rückgabe: Liste der Änderungen."""
+    OU der Server (JOIN_ACES). Alles über havora-samba-exec direkt auf
+    sam.ldb des DC (root), ohne Passwort eines Domänen-Admins. Passwort und
+    Rechte nur bei Änderung (Prüfwert bzw. SID und OU in join.json, 0600).
+    Liegt das Konto schon woanders (z. B. vor dem Umzug nach OU=Havora),
+    verschiebt havora-identity es, nicht files. Rückgabe: Liste der
+    Änderungen."""
     state_path = Path(state_path or STATE_DIR / "join.json")
     state = read_json(state_path) or {}
     changes = []
+    ou = computer_ou(conf)
     if samba(["samba-tool", "user", "show", JOIN_ACCOUNT], runner, check=False).returncode != 0:
-        samba(["samba-tool", "user", "add", JOIN_ACCOUNT, "--random-password", f"--userou=OU={SYSTEM_OU}",
+        samba(["samba-tool", "user", "add", JOIN_ACCOUNT, "--random-password", f"--userou={service_ou(conf)}",
                "--description=Havora: Beitritt des Dateiservers (havora-files), nur Computer in "
-               f"{COMPUTER_OU}"], runner)
+               f"{ou}"], runner)
         state = {}
         changes.append(f"Konto {JOIN_ACCOUNT} angelegt")
     digest = hashlib.sha256(password.encode()).hexdigest()
@@ -786,30 +814,33 @@ def ensure_join_account(conf, password, runner=run, state_path=None):
     if JOIN_ACCOUNT not in members.stdout.split():
         samba(["samba-tool", "group", "addmembers", SERVICE_GROUP, JOIN_ACCOUNT], runner)
         changes.append(f"{JOIN_ACCOUNT} in {SERVICE_GROUP}")
-    if samba(["samba-tool", "ou", "listobjects", COMPUTER_OU], runner, check=False).returncode != 0:
-        samba(["samba-tool", "ou", "create", COMPUTER_OU,
+    if samba(["samba-tool", "ou", "listobjects", ou], runner, check=False).returncode != 0:
+        samba(["samba-tool", "ou", "create", ou,
                "--description=Havora: Server (Computerkonten von havora-files)"], runner)
-        changes.append(f"OU {COMPUTER_OU} angelegt")
+        changes.append(f"OU {ou} angelegt")
     sid = account_sid(JOIN_ACCOUNT, runner)
-    if state.get("acl") != sid:
-        ou_dn = f"{COMPUTER_OU},{base_dn(conf['realm'])}"
+    ou_dn = f"{ou},{base_dn(conf['realm'])}"
+    # Rechte je SID und OU: Zieht havora-identity die OU um, wandern die
+    # ACEs mit; entsteht die OU neu, braucht sie sie wieder. Bestand ohne
+    # acl_ou (files < 0.7.0) gilt als alte OU.
+    if state.get("acl") != sid or state.get("acl_ou", LEGACY_COMPUTER_OU).lower() != ou.lower():
         for ace in JOIN_ACES:
             samba(["samba-tool", "dsacl", "set", f"--objectdn={ou_dn}", f"--sddl={ace.format(sid=sid)}"], runner)
-        state["acl"] = sid
-        changes.append(f"Rechte für {JOIN_ACCOUNT} an {COMPUTER_OU}")
+        state["acl"], state["acl_ou"] = sid, ou
+        changes.append(f"Rechte für {JOIN_ACCOUNT} an {ou}")
     write_json(state_path, state, mode=0o600)
     return changes
 
 
-def join(runner=run, join_env=None):
+def join(runner=run, join_env=None, conf=None):
     """Beitritt mit dem Join-Konto (Passwort per Umgebung PASSWD, nie auf der
-    Kommandozeile) in OU=Server,OU=Havora-System; ein vorhandenes
+    Kommandozeile) in die OU der Server (computer_ou); ein vorhandenes
     Computerkonto dort wird zurückgesetzt (und wieder aktiviert). Danach
     Marker und Neustart des Containers."""
     creds = read_env(join_env or HOME / "join.env")
     env = dict(os.environ, PASSWD=creds["HAVORA_JOIN_PASSWORD"])
     result = podman_exec(["net", "ads", "join", "-U", creds["HAVORA_JOIN_USER"],
-                          f"createcomputer={COMPUTER_OU_PATH}"], runner, env=env, pass_env=["PASSWD"], timeout=180)
+                          f"createcomputer={computer_ou_path(conf or {})}"], runner, env=env, pass_env=["PASSWD"], timeout=180)
     if result.returncode != 0:
         raise FilesError(f"Beitritt zur Domäne gescheitert: {' '.join((result.stderr or result.stdout).split())[-300:]}")
     podman_exec(["touch", MARKER], runner)
@@ -974,7 +1005,7 @@ def sync(conf, runner=run, owner=None, password=None):
         password = read_env(HOME / "join.env")["HAVORA_JOIN_PASSWORD"]
     report["join_account"] = ensure_join_account(conf, password, runner)
     for name in share_groups(conf):
-        if ensure_group(name, runner):
+        if ensure_group(name, runner, conf.get("group_ou")):
             report["groups_created"].append(name)
     report["shares_created"], report["orphans"] = ensure_datasets(conf, runner, owner)
     report["gpo_emptied"] = gpo_cleanup(conf)
@@ -986,7 +1017,7 @@ def sync(conf, runner=run, owner=None, password=None):
     if unit_state(runner) != "active":
         raise FilesError(f"{UNIT} nicht aktiv (systemctl --user -M {USER}@ status {UNIT})")
     if not is_joined(runner):
-        join(runner)
+        join(runner, conf=conf)
         report["joined_now"] = True
     report["joined"] = True
     report["dns"], dns_error = ensure_dns(conf, runner)

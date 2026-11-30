@@ -2,7 +2,8 @@
 """Abgleich des Dateiservers (havora-files-sync.service, root):
 1. files.address auf die Schnittstelle legen (NM-Profil bzw. ip, vorher
    ARP-Prüfung),
-2. Join-Konto havora-files-join, OU OU=Server,OU=Havora-System und dessen
+2. Join-Konto havora-files-join, OU der Server (OU=Servers,OU=System,OU=Havora
+   bzw. vor ADR 0052 OU=Server,OU=Havora-System) und dessen
    Rechte daran, fehlende AD-Gruppen der Freigaben (havora-samba-exec),
 3. Dataset je Freigabe mit Quota (Eigentümer hv-files),
 4. Beitritt zur Domäne, falls nötig (Join-Konto aus join.env, Passwort

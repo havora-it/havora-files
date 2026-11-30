@@ -44,18 +44,22 @@ join)
 		exit 1
 	}
 	python3 -c 'import json; s=json.load(open("/var/lib/havora-files/state.json")); assert s["ok"] and s["joined"] and s["dns"], s; print("OK", s["address"])'
-	samba-tool computer show FILES | grep -q '^dn: CN=FILES,OU=Server,OU=Havora-System,'
-	echo "OK Computerkonto FILES\$ in OU=Server,OU=Havora-System"
+	# OU der Server bzw. Dienstkonten: neuer Baum (ADR 0052) oder alter
+	servers='OU=Servers,OU=System,OU=Havora' service='OU=Service Accounts,OU=System,OU=Havora'
+	if ! samba-tool ou list 2>/dev/null | grep -qx "$servers"; then
+		servers='OU=Server,OU=Havora-System' service='OU=Havora-System'
+	fi
+	samba-tool computer show FILES | grep -q "^dn: CN=FILES,$servers,"
+	echo "OK Computerkonto FILES\$ in $servers"
 	samba-tool computer show FILES --attributes=userAccountControl | awk '/^userAccountControl:/ { exit ($2 % 4 >= 2) }'
 	echo "OK Computerkonto aktiv"
-	samba-tool user show havora-files-join | grep -q '^dn: CN=havora-files-join,OU=Havora-System,'
+	samba-tool user show havora-files-join | grep -q "^dn: CN=havora-files-join,$service,"
 	samba-tool group listmembers havora-service-accounts | grep -qx havora-files-join
-	echo "OK Join-Konto havora-files-join in OU=Havora-System, Dienstkonto"
+	echo "OK Join-Konto havora-files-join in $service, Dienstkonto"
 	grep -qx 'HAVORA_JOIN_USER=havora-files-join' /srv/hv/files/join.env && ! grep -q Administrator /srv/hv/files/join.env
 	echo "OK join.env ohne Domänen-Administrator"
 	sid=$(samba-tool user show havora-files-join --attributes=objectSid | sed -n 's/^objectSid: //p')
-	dn=$(samba-tool ou list --full-dn 2>/dev/null | grep -m1 '^OU=Server,OU=Havora-System,' ||
-		echo "OU=Server,OU=Havora-System,$(samba-tool user show havora-files-join | sed -n 's/^dn: CN=havora-files-join,OU=Havora-System,//p')")
+	dn="$servers,$(samba-tool user show havora-files-join | sed -n "s/^dn: CN=havora-files-join,$service,//p")"
 	samba-tool dsacl get --objectdn="$dn" | grep -o "[^(]*;$sid)" | sort -u | while read -r ace; do echo "OK   ACE ($ace"; done
 	samba-tool dsacl get --objectdn="$dn" | grep -q "OA;;CC;bf967a86-0de6-11d0-a285-00aa003049e2;;$sid"
 	! samba-tool group listmembers "Domain Admins" | grep -qx havora-files-join

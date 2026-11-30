@@ -80,8 +80,25 @@ def render(name, cfg=None, quadlet=False):
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(MODULE / ("quadlet" if quadlet else "templates"))),
                              undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
     env.globals.update(config=cfg, facts=FACTS, module=META, home="/srv/hv/files",
-                       secret=lambda n: f"geheim-{n}")
+                       secret=lambda n: f"geheim-{n}",
+                       # directory_ou() aus havora-core 0.165.0 (ADR 0052): Baum aus
+                       # _directory_layout, Standard legacy wie ohne Meldung von havora-identity
+                       directory_ou=lambda role, layout=None: directory_ou(
+                           role, layout or cfg.get("_directory_layout", "legacy")))
     return env.get_template(name).render()
+
+
+# OU-Pfade wie havora/directory.py (havora-core 0.165.0), Realm ad.muster.de
+DIRECTORY_OUS = {
+    "legacy": {"groups": "CN=Users", "service_accounts": "OU=Havora-System",
+               "servers": "OU=Server,OU=Havora-System"},
+    "havora": {"groups": "OU=Groups,OU=Havora", "service_accounts": "OU=Service Accounts,OU=System,OU=Havora",
+               "servers": "OU=Servers,OU=System,OU=Havora"},
+}
+
+
+def directory_ou(role, layout="legacy"):
+    return DIRECTORY_OUS[layout][role] + ",DC=ad,DC=muster,DC=de"
 
 
 # --- Vertrag und Schema --------------------------------------------------------
@@ -448,6 +465,58 @@ SID = "S-1-5-21-1-2-3-1150"
 JOIN_SHOW = ([hf.SAMBA_EXEC, "samba-tool", "user", "show", hf.JOIN_ACCOUNT, "--attributes=objectSid"], 0,
              f"dn: CN=havora-files-join,OU=Havora-System,DC=ad,DC=muster,DC=de\nobjectSid: {SID}\n")
 OWNER = (os.getuid(), os.getgid())
+
+
+def test_sync_new_tree(env):
+    """Baum OU=Havora (ADR 0052): Konto, Server-OU, Rechte, Beitritt und Gruppen in den gerenderten OUs."""
+    fake = Fake([
+        (["ip", "-j", "-4", "addr"], 0, ADDR),
+        JOIN_SHOW,
+        ([hf.SAMBA_EXEC, "samba-tool", "user", "show", hf.JOIN_ACCOUNT], 255, "nicht gefunden"),
+        ([hf.SAMBA_EXEC, "samba-tool", "ou", "listobjects"], 255, "nicht gefunden"),
+        ([hf.SAMBA_EXEC, "samba-tool", "group", "show", "Projekte"], 0, ""),
+        ([hf.SAMBA_EXEC, "samba-tool", "group", "show"], 255, "nicht gefunden"),
+        (["zfs", "list", "-H", "-o", "name,quota"], 0,
+         "rpool/hv/files/shares\tnone\nrpool/hv/files/shares/Projekte\t50G\nrpool/hv/files/shares/Alt\tnone\n"),
+        (["zfs", "list", "-H", "-t", "snapshot"], 0, ""),
+        (["*", "testjoin"], 1, "Join to domain is not valid"),
+        (["*", "getent"], 0, "10.77.0.2 STREAM files.ad.muster.de\n"),
+        (["*", "--group-info=GG Buchhaltung"], 0, "GG Buchhaltung:x:101105:\n"),
+        (["*", "--group-info=Domain Admins"], 0, "Domain Admins:x:100512:\n"),
+        (["*", "--group-info=Projekte"], 0, "Projekte:x:101106:\n"),
+        (["*", "--group-info=Praktikanten"], 0, "Praktikanten:x:101107:\n"),
+    ])
+    cfg = config(SHARES)
+    cfg["_directory_layout"] = "havora"
+    conf = json.loads(render("files.json.j2", cfg))
+    assert conf["server_ou"] == "OU=Servers,OU=System,OU=Havora,DC=ad,DC=muster,DC=de"
+    hf.sync(conf, fake, owner=OWNER)
+    assert fake.has("samba-tool", "user", "add", hf.JOIN_ACCOUNT, "--random-password",
+                    "--userou=OU=Service Accounts,OU=System,OU=Havora")
+    assert fake.has("samba-tool", "ou", "create", "OU=Servers,OU=System,OU=Havora")
+    acls = fake.has("samba-tool", "dsacl", "set",
+                    "--objectdn=OU=Servers,OU=System,OU=Havora,DC=ad,DC=muster,DC=de")
+    assert len(acls) == len(hf.JOIN_ACES)
+    assert fake.has("samba-tool", "group", "add", "GG Buchhaltung", "--groupou=OU=Groups,OU=Havora")
+    (join,) = fake.has("net", "ads", "join")
+    assert join[-1] == "createcomputer=Havora/System/Servers"
+    state = json.loads((hf.STATE_DIR / "join.json").read_text())
+    assert state["acl_ou"] == "OU=Servers,OU=System,OU=Havora"
+
+
+def test_join_acl_follows_ou(tmp_path):
+    """Bestand (acl ohne acl_ou = alte OU): nach dem Umzug setzt der Abgleich die Rechte an der neuen OU."""
+    state = tmp_path / "join.json"
+    digest = __import__("hashlib").sha256(b"pw").hexdigest()
+    state.write_text(json.dumps({"password": digest, "acl": SID}))
+    fake = Fake([JOIN_SHOW, ([hf.SAMBA_EXEC, "samba-tool", "group", "listmembers"], 0, hf.JOIN_ACCOUNT)])
+    conf = {"realm": "ad.muster.de", "server_ou": "OU=Servers,OU=System,OU=Havora,DC=ad,DC=muster,DC=de"}
+    changes = hf.ensure_join_account(conf, "pw", fake, state)
+    assert changes == [f"Rechte für {hf.JOIN_ACCOUNT} an OU=Servers,OU=System,OU=Havora"]
+    # alter Baum, alter Stand: nichts zu tun
+    fake = Fake([JOIN_SHOW, ([hf.SAMBA_EXEC, "samba-tool", "group", "listmembers"], 0, hf.JOIN_ACCOUNT)])
+    state.write_text(json.dumps({"password": digest, "acl": SID}))
+    assert hf.ensure_join_account({"realm": "ad.muster.de"}, "pw", fake, state) == []
 
 
 def test_sync_first_run_joins(env):

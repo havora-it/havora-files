@@ -1,3 +1,10 @@
+havora-files (0.9.0) unstable; urgency=medium
+
+  * Stufe window (ADR 0058): trennt offene Dateien.
+  * Braucht havora-core >= 0.185.0 (restart im Modulvertrag).
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Wed, 23 Dec 2026 14:00:00 +0100
+
 havora-files (0.8.1) unstable; urgency=medium
 
   * Paket: Maintainer-Adresse in debian/control auf die Adresse von Spille

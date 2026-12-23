@@ -75,6 +75,11 @@ notices:
       Scan-Freigabe ohne havora-dms: Gescannte Dateien bleiben in
       /srv/hv/files/scan liegen (havora status meldet sie nach 30 Minuten).
       havora module enable dms richtet das Dokumentenarchiv ein
+# Stufe für Neustarts (ADR 0058, havora-core >= 0.185.0): wann außerhalb des
+# Wartungsfensters neu gestartet werden darf.
+# Samba-Mitgliedsserver trennt offene Dateien (window)
+restart:
+  default: window
 files:
   # Samba (Mitglied) und Kerberos; Änderungen liest smbd per
   # smbcontrol reload-config (ExecReload im Quadlet), ohne Verbindungen zu

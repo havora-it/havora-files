@@ -1,3 +1,14 @@
+havora-files (0.10.0) unstable; urgency=medium
+
+  * Belegt-Prüfung open-files (ADR 0058 Schritt 2, freehold-core#223):
+    bin/busy-open-files zählt offene Dateien aller Freigaben
+    (smbstatus -L -j im Container); offene Verzeichnisse (Change Notify)
+    zählen nicht. Ergebnis ohne Namen.
+  * restart.units: havora-files-samba (window) mit busy open-files;
+    ausgewertet ab havora-core 0.186.0.
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Thu, 24 Dec 2026 00:36:34 +0100
+
 havora-files (0.9.0) unstable; urgency=medium
 
   * Stufe window (ADR 0058): trennt offene Dateien.

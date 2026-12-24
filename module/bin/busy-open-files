@@ -1,0 +1,143 @@
+#!/usr/bin/python3
+"""Belegt-Prüfung open-files von havora-files (ADR 0058, Art work).
+
+havora-core (>= 0.186.0) ruft sie vor einem Neustart von havora-files-samba
+als root auf (cwd /, stdin leer; HAVORA_USER = Dienstnutzer).
+Ergebnis: Exit 0 frei, 1 belegt, 2 nicht feststellbar (zählt in havora-core
+als „Prüfung gescheitert“, also belegt); auf stdout eine Zeile JSON
+{"busy": …, "reason": …, "count": …}, ohne Namen von Nutzern, Freigaben
+oder Dateien.
+
+Quelle: smbstatus -L -j im Container (offene Dateien aus locking.tdb, alle
+Freigaben einschließlich scan). Gezählt werden geöffnete Dateien (je Pfad
+einmal, auch wenn mehrere Clients sie offen haben). Offene Verzeichnisse
+zählen nicht: Windows hält sie offen, solange ein Explorer-Fenster oder
+ein Programm auf Änderungen wartet (Change Notify), auch über Nacht auf
+eingeschalteten Rechnern; dabei geht beim Neustart nichts verloren, der
+Client verbindet sich neu. Sie hielten sonst jeden Neustart bis zur Frist
+auf. Ob ein Pfad ein Verzeichnis ist, prüft python3 im Container (Pfade
+über stdin, nie auf der Kommandozeile).
+
+Läuft der Container nicht: frei ("läuft nicht").
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+import time
+
+CONTAINER = "havora-files-samba"
+DEFAULT_USER = "hv-files"
+# Gesamtlaufzeit aller podman-Aufrufe, deutlich unter dem timeout (10s) in
+# module.yaml
+TIMEOUT = 7
+ISDIR = "import json, os, sys; print(json.dumps([os.path.isdir(p) for p in json.load(sys.stdin)]))"
+
+
+class Unknown(Exception):
+    """Zustand nicht verlässlich feststellbar (Exit 2)."""
+
+
+_deadline = []
+
+
+def remaining():
+    """Restzeit bis zum Ende der Prüfung (TIMEOUT ab dem ersten Aufruf)."""
+    if not _deadline:
+        _deadline.append(time.monotonic() + TIMEOUT)
+    left = _deadline[0] - time.monotonic()
+    if left <= 0:
+        raise Unknown("Zeitüberschreitung")
+    return left
+
+
+def podman(user, *args, data=None):
+    try:
+        uid = pwd.getpwnam(user).pw_uid
+    except KeyError:
+        raise Unknown(f"Dienstnutzer {user} fehlt") from None
+    argv = ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", *args]
+    try:
+        return subprocess.run(argv, input=data or "", capture_output=True, text=True,
+                              cwd="/", timeout=remaining())
+    except subprocess.TimeoutExpired:
+        raise Unknown("Zeitüberschreitung") from None
+
+
+def running(user):
+    run = podman(user, "container", "inspect", "-f", "{{.State.Running}}", CONTAINER)
+    if run.returncode == 0:
+        return run.stdout.strip() == "true"
+    if "no such" in run.stderr.lower():
+        return False
+    raise Unknown("Zustand des Containers unbekannt")
+
+
+def open_paths(output):
+    """Ausgabe von smbstatus -L -j -> Liste der offenen Pfade (je Pfad einmal)."""
+    try:
+        files = json.loads(output)["open_files"]
+    except (ValueError, KeyError, TypeError):
+        raise Unknown("unerwartete Ausgabe von smbstatus") from None
+    if not isinstance(files, dict):
+        raise Unknown("unerwartete Ausgabe von smbstatus")
+    paths = set()
+    for key, entry in files.items():
+        if not isinstance(entry, dict) or not entry.get("opens"):
+            continue
+        base, name = entry.get("service_path"), entry.get("filename")
+        paths.add(f"{base.rstrip('/')}/{name}" if base and name else key)
+    return sorted(paths)
+
+
+def parse_isdir(output, expected):
+    try:
+        flags = json.loads(output)
+    except ValueError:
+        raise Unknown("Prüfung der Verzeichnisse gescheitert") from None
+    if not isinstance(flags, list) or len(flags) != expected:
+        raise Unknown("Prüfung der Verzeichnisse gescheitert")
+    return flags
+
+
+def result(files, dirs):
+    reason = f"{files} offene Datei{'en' if files != 1 else ''}"
+    if dirs:
+        noun = "offenes Verzeichnis" if dirs == 1 else "offene Verzeichnisse"
+        reason += f" ({dirs} {noun}, nicht gezählt)"
+    return {"busy": files > 0, "reason": reason, "count": files}
+
+
+def check():
+    user = os.environ.get("HAVORA_USER", DEFAULT_USER)
+    if not running(user):
+        return {"busy": False, "reason": "läuft nicht", "count": 0}
+    run = podman(user, "exec", "-i", CONTAINER, "smbstatus", "-L", "-j")
+    if run.returncode != 0:
+        raise Unknown("smbstatus gescheitert")
+    paths = open_paths(run.stdout)
+    if not paths:
+        return result(0, 0)
+    run = podman(user, "exec", "-i", CONTAINER, "python3", "-c", ISDIR, data=json.dumps(paths))
+    if run.returncode != 0:
+        raise Unknown("Prüfung der Verzeichnisse gescheitert")
+    flags = parse_isdir(run.stdout, len(paths))
+    dirs = sum(1 for flag in flags if flag)
+    return result(len(paths) - dirs, dirs)
+
+
+def main():
+    try:
+        out = check()
+    except Unknown as err:
+        print(json.dumps({"busy": True, "reason": f"nicht feststellbar: {err}", "count": 0},
+                         ensure_ascii=False))
+        return 2
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if out["busy"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

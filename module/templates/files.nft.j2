@@ -3,7 +3,7 @@
 # öffentlich (CLAUDE.md). Samba lauscht rootless auf {{ config.files.address }}:20445
 # (pasta), nftables leitet Port 445 dorthin um.
 {% set address = config.files.address -%}
-{#- WireGuard steht ab havora-core 0.195.0 in wg_ifaces statt internal_ifaces
+{#- WireGuard steht ab havora-core 0.198.0 in wg_ifaces statt internal_ifaces
     (ADR 0056); was ein Gerät erreicht, entscheidet die Firewall nach seiner
     Rolle (445 für Gerätetunnel über havora-identity, nicht für Mitarbeiter-
     Geräte der Rolle user) -#}

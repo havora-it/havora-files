@@ -1,7 +1,7 @@
 havora-files (0.11.0) unstable; urgency=medium
 
   * WireGuard je Rolle (ADR 0056, freehold-core#213): DNAT auf den
-    Dateiserver auch über wg_ifaces (WireGuard steht ab havora-core 0.195.0
+    Dateiserver auch über wg_ifaces (WireGuard steht ab havora-core 0.198.0
     nicht mehr in internal_ifaces). Ohne die Regel landete 445 über wg0 beim
     DC. Gerätetunnel (Rolle device) erreichen 445 (havora-identity
     device_tcp), Mitarbeiter-Geräte (Rolle user) nicht. Braucht

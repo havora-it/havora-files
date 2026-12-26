@@ -241,6 +241,7 @@ def test_firewall_snippet():
     rules = [line for line in text.splitlines() if line.startswith("insert rule")]
     assert rules == [
         "insert rule inet host nat_prerouting iifname @internal_ifaces ip daddr 10.77.0.2 tcp dport 445 dnat ip to 10.77.0.2:20445",
+        "insert rule inet host nat_prerouting iifname @wg_ifaces ip daddr 10.77.0.2 tcp dport 445 dnat ip to 10.77.0.2:20445",
         "insert rule inet host nat_prerouting ip saddr @internal_v4 ip daddr 10.77.0.2 tcp dport 445 dnat ip to 10.77.0.2:20445",
         "insert rule inet host nat_output ip daddr 10.77.0.2 tcp dport 445 dnat ip to 10.77.0.2:20445",
     ]

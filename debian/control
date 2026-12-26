@@ -11,7 +11,7 @@ Rules-Requires-Root: no
 
 Package: havora-files
 Architecture: all
-Depends: havora-core (>= 0.185.0), havora-host (>= 0.40.0), havora-identity (>= 0.55.0), podman, python3, python3-yaml, iproute2, iputils-arping, ${misc:Depends}
+Depends: havora-core (>= 0.185.0), havora-host (>= 0.40.0), havora-identity (>= 0.66.0), podman, python3, python3-yaml, iproute2, iputils-arping, ${misc:Depends}
 Description: Havora Workspace – Dateiserver (Samba-Mitgliedsserver)
  Netzlaufwerke für das Büro: Samba als Mitgliedsserver im Verzeichnisdienst
  von havora-identity, rootless im Container des Dienstnutzers hv-files, mit
